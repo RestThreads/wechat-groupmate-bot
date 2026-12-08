@@ -22,6 +22,7 @@ class DshResult:
     text: str = ""
     error: str = ""
     timed_out: bool = False
+    tag: str = ""           # 本次请求的聊天名；超时后用它等迟到的结果
 
 
 class DshClient:
@@ -79,9 +80,9 @@ class DshClient:
                 "sender": sender_name, "senderId": sender_id, "atMe": True,
             })
         except (httpx.HTTPError, ValueError) as e:
-            return DshResult(False, error=f"交任务失败：{e!r}")
+            return DshResult(False, error=f"交任务失败：{e!r}", tag=tag)
         if not r.get("ok"):
-            return DshResult(False, error=f"插件拒收：{r.get('说') or r}")
+            return DshResult(False, error=f"插件拒收：{r.get('说') or r}", tag=tag)
 
         deadline = self._clock() + self._timeout
         while self._clock() < deadline:
@@ -104,5 +105,29 @@ class DshClient:
                     self._post("/outbox/ack", {"ok": True, "chat": tag})
                 except (httpx.HTTPError, ValueError):
                     pass
-                return DshResult(True, text=str(mine.get("text") or "").strip() or "（DSH 没有返回文字）")
-        return DshResult(False, error=f"等了 {int(self._timeout)} 秒没有结果", timed_out=True)
+                return DshResult(True, text=str(mine.get("text") or "").strip() or "（DSH 没有返回文字）", tag=tag)
+        return DshResult(False, error=f"等了 {int(self._timeout)} 秒没有结果", timed_out=True, tag=tag)
+
+    def drain(self, tags: set[str], wait_sec: float) -> set[str]:
+        """等超时任务的迟到结果回来并丢弃，返回还没等到的。
+
+        插件按会话只记一个「回给谁」，新的 /receive 会把它覆盖：如果上一个超时任务还在 DSH 里跑，
+        它的结果会被贴上新任务的聊天名，新提问的人就会收到别人的答案。所以发下一个任务前先等它回来。
+        """
+        remaining = set(tags)
+        deadline = self._clock() + wait_sec
+        while remaining and self._clock() < deadline:
+            self._sleep(self._poll)
+            try:
+                items = self._get("/outbox").get("消息") or []
+            except (httpx.HTTPError, ValueError) as e:
+                self._log(f"等迟到的 DSH 结果时出错，继续等：{e!r}")
+                continue
+            for item in items:
+                chat = str(item.get("chat") or "")
+                if chat in remaining:
+                    remaining.discard(chat)
+                    self._log(f"收到迟到的 DSH 结果（{chat}），已丢弃：{str(item.get('text') or '')[:40]}")
+                else:
+                    self._log(f"丢弃对不上号的 DSH 结果（{chat}）：{str(item.get('text') or '')[:40]}")
+        return remaining

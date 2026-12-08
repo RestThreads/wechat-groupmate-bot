@@ -113,3 +113,32 @@ def test_transient_poll_error_keeps_waiting():
 
     client, _, _ = make(flaky)
     assert client.ask("x", "阿强", "wxid_a", "群").ok
+
+
+def test_timeout_result_carries_tag_and_drain_waits_for_late_result():
+    plugin = FakePlugin(reply_text=None)
+    client, clock, logs = make(plugin, timeout=4)
+    r = client.ask("慢任务", "阿强", "wxid_a", "群")
+    assert r.timed_out and r.tag.startswith("wgb-")
+    # 迟到的结果在第 2 次轮询时出现
+    plugin.stray = []
+    late = {"n": 0}
+    orig = plugin.__call__
+
+    def handler(request):
+        if request.url.path.endswith("/outbox"):
+            late["n"] += 1
+            if late["n"] == 2:
+                return httpx.Response(200, json={"ok": True, "消息": [{"chat": r.tag, "text": "迟到的答案"}]})
+            return httpx.Response(200, json={"ok": True, "消息": []})
+        return orig(request)
+
+    client2, _, logs2 = make(handler, timeout=10)
+    assert client2.drain({r.tag}, wait_sec=10) == set()
+    assert any("迟到" in l for l in logs2)
+
+
+def test_drain_gives_up_after_wait():
+    client, clock, _ = make(FakePlugin(reply_text=None))
+    assert client.drain({"wgb-x"}, wait_sec=5) == {"wgb-x"}
+    assert clock.t >= 5

@@ -7,9 +7,13 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .config import ConfigError, ConfigStore
+from .config import Config
 from .core.agent import Agent
+from .core.dsh_worker import DshAsker, DshWorker, default_client_factory
+from .core.grants import GrantStore
 from .core.llm import ChatClient, DeepSeekClient
 from .core.memory import MemoryStore
 from .core.outbox import Outbox
@@ -28,22 +32,33 @@ class Bot:
     outbox: Outbox
     router: Router
     transport: ChatTransport
+    grants: GrantStore
+    dsh_worker: DshWorker
+    dsh_ping: Callable[[], tuple[bool, str]]
 
     def start(self) -> None:
         self.outbox.start()
+        self.dsh_worker.start()
         self.transport.start(self.router.handle)
-        self.state.log("机器人已启动" + ("（试运行：不会真的发消息）" if self.store.get().dry_run else ""))
+        cfg = self.store.get()
+        self.state.log("机器人已启动" + ("（试运行：不会真的发消息）" if cfg.dry_run else ""))
+        if cfg.dsh.enabled:
+            granted = "、".join(g.chat_name for g in self.grants.list()) or "（暂无）"
+            self.state.log(f"DSH：{self.dsh_ping()[1]}｜已授权的群：{granted}")
 
     def stop(self) -> None:
         self.transport.stop()
+        self.dsh_worker.stop()
         self.outbox.stop()
         self.memory.close()
+        self.grants.close()
 
 
 def build_bot(
     config_path: str | Path,
     transport: ChatTransport,
     llm: ChatClient | None = None,
+    dsh_client_factory: Callable[[Config], DshAsker] | None = None,
 ) -> Bot:
     state = RuntimeState()
     store = ConfigStore(config_path, log=state.log)
@@ -59,17 +74,32 @@ def build_bot(
             timeout=cfg.llm.timeout,
             retries=cfg.llm.retries,
         )
+    grants = GrantStore(str(data_dir / "memory.db"))
     outbox = Outbox(transport, store.get, state.log)
-    router = Router(store.get, memory, Agent(llm, memory, state.log), Throttle(),
-                    outbox, state.log, state.count)
-    return Bot(store, state, memory, outbox, router, transport)
+    agent = Agent(llm, memory, state.log)
+    factory = dsh_client_factory or default_client_factory(state.log)
+    worker = DshWorker(factory, agent, memory, outbox, store.get, state.log, state.count)
+
+    def dsh_ping() -> tuple[bool, str]:
+        client = factory(store.get())
+        try:
+            ping = getattr(client, "ping", None)
+            return ping() if callable(ping) else (True, "DSH 客户端不支持连通性检查")
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+
+    router = Router(store.get, memory, agent, Throttle(), outbox, state.log, state.count,
+                    grants=grants, dsh_worker=worker, dsh_ping=dsh_ping)
+    return Bot(store, state, memory, outbox, router, transport, grants, worker, dsh_ping)
 
 
 def _serve_web(bot: Bot) -> None:
     import uvicorn
 
     cfg = bot.store.get()
-    app = create_app(bot.state, bot.store.get, bot.transport, bot.outbox)
+    app = create_app(bot.state, bot.store.get, bot.transport, bot.outbox, bot.grants)
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.web_host, port=cfg.web_port, log_level="warning"))
     threading.Thread(target=server.run, name="web", daemon=True).start()
     bot.state.log(f"状态页：http://{cfg.web_host}:{cfg.web_port}/")

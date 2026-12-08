@@ -33,3 +33,14 @@ def test_index_serves_html():
     client = TestClient(create_app(RuntimeState(), lambda: cfg, t, Outbox(t, lambda: cfg)))
     r = client.get("/")
     assert r.status_code == 200 and "wechat-groupmate-bot" in r.text
+
+
+def test_state_lists_dsh_grants():
+    from wechat_groupmate_bot.core.grants import GrantStore
+
+    cfg = Config.from_dict({"dsh": {"enabled": True}})
+    t, grants = FakeTransport(), GrantStore()
+    grants.grant("a@chatroom", "周末群", "wxid_boss")
+    client = TestClient(create_app(RuntimeState(), lambda: cfg, t, Outbox(t, lambda: cfg), grants))
+    body = client.get("/api/state").json()
+    assert body["dsh_enabled"] is True and body["dsh_groups"] == ["周末群"]

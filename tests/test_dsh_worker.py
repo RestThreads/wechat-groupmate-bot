@@ -84,3 +84,36 @@ def test_submit_rejects_when_queue_full():
 def test_run_once_on_empty_queue():
     worker, *_ = make(DshResult(True, text="ok"))
     assert worker.run_once() is False
+
+
+class LateClient(FakeClient):
+    def __init__(self, results):
+        super().__init__(None)
+        self.results, self.drains = list(results), []
+
+    def ask(self, task, sender_name, sender_id, group_name):
+        self.asked.append(task)
+        return self.results.pop(0)
+
+    def drain(self, tags, wait_sec):
+        self.drains.append(set(tags))
+        return set()
+
+
+def test_worker_drains_late_result_before_next_job():
+    cfg = Config.from_dict({"dry_run": False, "segment_delay_sec": 0})
+    mem, transport, logs = MemoryStore(), FakeTransport(), []
+    box = Outbox(transport, lambda: cfg, logs.append, lambda s: None)
+    client = LateClient([DshResult(False, error="超时", timed_out=True, tag="wgb-1"),
+                         DshResult(True, text="ok", tag="wgb-2")])
+    worker = DshWorker(lambda c: client, Agent(FakeLLM(), mem, logs.append), mem, box, lambda: cfg, logs.append)
+    worker.submit(job("一"))
+    worker.run_once()
+    assert client.drains == []
+    worker.submit(job("二"))
+    worker.run_once()
+    assert client.drains == [{"wgb-1"}]           # 先等上一个超时任务的迟到结果
+    worker.submit(job("三"))
+    client.results.append(DshResult(True, text="ok", tag="wgb-3"))
+    worker.run_once()
+    assert client.drains == [{"wgb-1"}]           # 已经清掉，不再等

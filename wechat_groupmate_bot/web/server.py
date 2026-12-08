@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
 from ..config import Config
+from ..core.grants import GrantStore
 from ..core.outbox import Outbox
 from ..runtime import RuntimeState
 from ..wechat.transport import ChatTransport
@@ -26,6 +27,7 @@ async function tick(){
   add('模式：' + (r.dry_run ? '试运行（只记日志，不真发）' : '正式发送'));
   add('待发队列：' + r.queue + '　已发：' + r.sent);
   add('已启用的群：' + (r.groups.length ? r.groups.join('、') : '（无；默认全关）'));
+  add('DSH：' + (r.dsh_enabled ? '已开启' : '未开启') + '　已授权的群：' + (r.dsh_groups.length ? r.dsh_groups.join('、') : '（无）'), r.dsh_groups.length ? 'bad' : '');
   add('计数：' + JSON.stringify(r.counters));
   add('运行：' + r.uptime_sec + ' 秒');
   document.getElementById('l').textContent = r.logs.join('\\n');
@@ -39,6 +41,7 @@ def create_app(
     get_cfg: Callable[[], Config],
     transport: ChatTransport,
     outbox: Outbox,
+    grants: GrantStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title="wechat-groupmate-bot", docs_url=None, redoc_url=None)
 
@@ -53,6 +56,8 @@ def create_app(
             "sent": outbox.sent_count,
             "groups": sorted(n for n, r in cfg.groups.items() if r.enabled),
             "default_enabled": cfg.groups_default_enabled,
+            "dsh_enabled": cfg.dsh.enabled,
+            "dsh_groups": [g.chat_name for g in grants.list()] if grants else [],
             **snap,
         }
 

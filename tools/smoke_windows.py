@@ -4,6 +4,7 @@
   python tools/smoke_windows.py                              # 只连接，打印账号
   python tools/smoke_windows.py --send-to 我的测试群 --text 测试一下   # 往群里发一句
   python tools/smoke_windows.py --listen 60 --aliases 小助手  # 监听 60 秒，让别人在群里 @ 一下
+                                                             # 每条都会打印发言人 wxid（填 owners 用）
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ def main() -> int:
     def on_event(ev) -> None:
         flag = "被@" if is_mentioned(ev, aliases) else "   "
         who = "（自己）" if ev.is_self else ""
-        print(f"[{flag}] {ev.chat_name} / {ev.sender_name}{who}: {ev.text}   (raw={ev.raw!r})")
+        print(f"[{flag}] {ev.chat_name} / {ev.sender_name}{who} <{ev.sender_id}>: {ev.text}   (raw={ev.raw!r})")
 
     t = WindowsTransport()
     t.start(on_event)

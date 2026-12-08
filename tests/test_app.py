@@ -1,3 +1,5 @@
+import time
+
 from wechat_groupmate_bot.app import build_bot, main
 from wechat_groupmate_bot.wechat.fake import FakeTransport, make_group_event
 
@@ -46,3 +48,60 @@ def test_main_with_bad_config_exits_2(tmp_path, capsys):
     p.write_text("aliases: 坏的\n", encoding="utf-8")
     assert main(["--config", str(p), "--fake", "--no-web"]) == 2
     assert "配置有误" in capsys.readouterr().out
+
+
+DSH_CONFIG = CONFIG + """
+owners: ["wxid_boss"]
+dsh:
+  enabled: true
+  ack_text: "收到"
+"""
+
+
+class ToolLLM:
+    def complete(self, messages):
+        return "在的"
+
+    def chat(self, messages, tools=None, tool_choice=None):
+        from wechat_groupmate_bot.core.llm import LLMReply, ToolCall
+
+        if tool_choice == "none":
+            return LLMReply("上海今天晴～")
+        return LLMReply("", (ToolCall("c1", "ask_dsh", '{"task": "查上海天气"}'),))
+
+
+class FakeDsh:
+    def __init__(self):
+        self.asked = []
+
+    def ask(self, task, sender_name, sender_id, group_name):
+        from wechat_groupmate_bot.core.dsh import DshResult
+
+        self.asked.append((task, group_name))
+        return DshResult(True, text="上海 晴")
+
+    def ping(self):
+        return True, "DSH 插件在线（测试）"
+
+
+def test_end_to_end_grant_then_dsh_query(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(DSH_CONFIG, encoding="utf-8")
+    t, dsh = FakeTransport(), FakeDsh()
+    bot = build_bot(cfg, t, llm=ToolLLM(), dsh_client_factory=lambda c: dsh)
+    bot.start()
+    try:
+        ev = make_group_event("@小助手 授权DSH")
+        t.emit(type(ev)(**{**ev.__dict__, "sender_id": "wxid_boss"}))
+        t.emit(make_group_event("@小助手 上海天气如何", sender_name="阿强"))
+        deadline = time.time() + 5
+        while len(t.sent) < 3 and time.time() < deadline:
+            time.sleep(0.05)
+        texts = [x for _, x in t.sent]
+        assert texts[0].startswith("已授权本群使用 DSH")
+        assert texts[1:] == ["收到", "上海今天晴～"]
+        assert dsh.asked == [("查上海天气", "测试群")]
+        assert any("已授权的群" in l for l in bot.state.snapshot()["logs"])
+    finally:
+        bot.stop()
