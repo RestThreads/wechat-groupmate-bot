@@ -1,1 +1,406 @@
-<!doctype html><title>wechat-groupmate-bot</title>
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wechat-groupmate-bot 设置</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2129; --muted:#6b7280; --line:#e5e7eb; --pri:#2563eb; --ok:#16a34a; --bad:#dc2626; --warn:#b45309; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111317; --card:#1a1d23; --fg:#e5e7eb; --muted:#9ca3af; --line:#2d313a; --pri:#60a5fa; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:5; background:var(--card); border-bottom:1px solid var(--line); padding:.6rem 1.2rem; display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:1rem; margin:0; }
+  header .spacer { flex:1; }
+  main { max-width:62rem; margin:0 auto; padding:1rem; display:grid; gap:1rem; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:1rem 1.2rem; }
+  section h2 { font-size:1rem; margin:0 0 .8rem; }
+  .grid { display:grid; grid-template-columns: 11rem 1fr; gap:.55rem 1rem; align-items:center; }
+  .grid label { color:var(--muted); }
+  .hint { color:var(--muted); font-size:12px; }
+  input[type=text], input[type=password], input[type=number], textarea { width:100%; padding:.4rem .55rem; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; font:inherit; }
+  textarea { min-height:4.5rem; resize:vertical; }
+  input[type=number] { max-width:9rem; }
+  button { font:inherit; padding:.38rem .9rem; border-radius:6px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
+  button.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
+  button.danger { color:var(--bad); border-color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:.4rem .4rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:normal; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+  .pill { display:inline-block; padding:0 .5rem; border-radius:999px; border:1px solid var(--line); font-size:12px; }
+  pre { background:#0d0f13; color:#d1d5db; padding:.8rem; border-radius:8px; max-height:20rem; overflow:auto; margin:0; font-size:12px; white-space:pre-wrap; }
+  #msg { font-size:13px; }
+  #fatal { max-width:40rem; margin:4rem auto; padding:1.5rem; }
+</style>
+</head>
+<body>
+<div id="fatal" hidden></div>
+<div id="app" hidden>
+<header>
+  <h1>wechat-groupmate-bot</h1>
+  <span id="conn" class="pill">…</span>
+  <span id="mode" class="pill">…</span>
+  <span class="spacer"></span>
+  <span id="msg"></span>
+  <button id="reload">放弃修改</button>
+  <button id="save" class="pri" disabled>保存</button>
+</header>
+<main>
+  <section>
+    <h2>运行状态</h2>
+    <div id="status" class="hint">加载中…</div>
+  </section>
+
+  <section>
+    <h2>群管理</h2>
+    <div class="grid">
+      <label for="g_default">没列出的群</label>
+      <div class="row"><input type="checkbox" id="g_default"><span class="hint">勾上 = 所有群默认都回复（不建议）；不勾 = 只回复下面启用的群</span></div>
+    </div>
+    <table style="margin-top:.8rem">
+      <thead><tr><th style="width:30%">群名（或群 id）</th><th style="width:4.5rem">启用</th><th>本群人设（留空 = 用默认人设）</th><th style="width:4.5rem"></th></tr></thead>
+      <tbody id="g_rows"></tbody>
+    </table>
+    <div class="row" style="margin-top:.6rem">
+      <input type="text" id="g_new" placeholder="输入群名后点添加" style="max-width:18rem">
+      <button id="g_add">添加</button>
+    </div>
+    <h3 style="font-size:14px;margin:1rem 0 .4rem">最近出现的群 <span class="hint">（本次启动后收到过消息的群，点「添加」直接启用）</span></h3>
+    <table><tbody id="recent"></tbody></table>
+  </section>
+
+  <section>
+    <h2>基本设置</h2>
+    <div class="grid">
+      <label for="dry_run">试运行</label>
+      <div class="row"><input type="checkbox" id="dry_run"><span class="hint">勾上 = 只在日志里记「本该发什么」，不真发</span></div>
+      <label for="aliases">机器人称呼</label>
+      <div><input type="text" id="aliases"><div class="hint">多个用逗号分隔；要与机器人微信号在群里的昵称一致</div></div>
+      <label for="require_at">必须 @</label>
+      <div class="row"><input type="checkbox" id="require_at"><span class="hint">不勾 = 正文出现名字就算（容易误触发）</span></div>
+      <label for="owners">主人 wxid</label>
+      <div><input type="text" id="owners"><div class="hint">多个用逗号分隔；只认 wxid，不认昵称</div></div>
+      <label for="blocklist">屏蔽名单</label>
+      <div><input type="text" id="blocklist"><div class="hint">群名、wxid 都行，多个用逗号分隔</div></div>
+      <label for="persona">默认人设</label>
+      <textarea id="persona"></textarea>
+    </div>
+  </section>
+
+  <section>
+    <h2>模型</h2>
+    <div class="grid">
+      <label for="llm_base_url">接口地址</label><input type="text" id="llm_base_url">
+      <label for="llm_model">模型名</label><input type="text" id="llm_model">
+      <label for="llm_api_key">API key</label>
+      <div><input type="password" id="llm_api_key" autocomplete="off"><div class="hint" id="llm_key_hint"></div></div>
+      <label for="llm_timeout">超时（秒）</label><input type="number" id="llm_timeout" min="1">
+      <label for="llm_retries">失败重试次数</label><input type="number" id="llm_retries" min="0">
+      <span></span>
+      <div class="row"><button id="test_llm">测试模型</button><span id="test_llm_out" class="hint">（测的是已保存的设置）</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>节流与回复</h2>
+    <div class="grid">
+      <label for="t_interval">两次回复最小间隔（秒）</label><input type="number" id="t_interval" min="0">
+      <label for="t_hour">每小时最多回复</label><input type="number" id="t_hour" min="0">
+      <label for="t_notice">被节流时的提示</label><div><input type="text" id="t_notice"><div class="hint">留空 = 不提示</div></div>
+      <label for="t_cooldown">提示的冷却（秒）</label><input type="number" id="t_cooldown" min="0">
+      <label for="context_messages">给模型看的最近条数</label><input type="number" id="context_messages" min="1">
+      <label for="summary_trigger">攒多少条压成摘要</label><input type="number" id="summary_trigger" min="1">
+      <label for="max_segment_chars">单条消息最长字数</label><input type="number" id="max_segment_chars" min="1">
+      <label for="max_segments">一次最多拆几条</label><input type="number" id="max_segments" min="1">
+      <label for="segment_delay_sec">多条之间间隔（秒）</label><input type="number" id="segment_delay_sec" min="0" step="0.1">
+    </div>
+  </section>
+
+  <section>
+    <h2>DSH</h2>
+    <div class="grid">
+      <label for="dsh_enabled">启用 DSH</label>
+      <div class="row"><input type="checkbox" id="dsh_enabled"><span class="hint">DSH 能执行命令、读写文件；授权只能由主人在群里 @机器人 发「授权DSH」</span></div>
+      <label for="dsh_base_url">DSH 地址</label><input type="text" id="dsh_base_url">
+      <label for="dsh_token">接口令牌</label>
+      <div><input type="password" id="dsh_token" autocomplete="off"><div class="hint" id="dsh_token_hint"></div></div>
+      <label for="dsh_timeout">单任务最长等待（秒）</label><input type="number" id="dsh_timeout" min="1">
+      <label for="dsh_poll">轮询间隔（秒）</label><input type="number" id="dsh_poll" min="0.1" step="0.1">
+      <label for="dsh_ack">交给 DSH 前先回</label><div><input type="text" id="dsh_ack"><div class="hint">留空 = 不回</div></div>
+      <label for="dsh_pending">最多排队任务数</label><input type="number" id="dsh_pending" min="1">
+      <span></span>
+      <div class="row"><button id="test_dsh">测试 DSH 连接</button><span id="test_dsh_out" class="hint">（测的是已保存的设置）</span></div>
+    </div>
+    <h3 style="font-size:14px;margin:1rem 0 .4rem">已授权的群 <span class="hint">（这里只能收回）</span></h3>
+    <table><tbody id="grants"></tbody></table>
+  </section>
+
+  <section>
+    <h2>日志</h2>
+    <pre id="logs"></pre>
+    <p class="hint" id="readonly" style="margin:.6rem 0 0"></p>
+  </section>
+</main>
+</div>
+
+<script>
+"use strict";
+const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+const $ = (id) => document.getElementById(id);
+let current = null;    // 最近一次从后端拿到的配置
+let groups = [];       // [{name, enabled, persona}]
+let dirty = false;
+
+function fatal(text) {
+  $("app").hidden = true;
+  const f = $("fatal"); f.hidden = false; f.textContent = text;
+}
+
+async function api(path, body) {
+  const opt = { headers: { "X-Token": TOKEN } };
+  if (body !== undefined) {
+    opt.method = "POST";
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* 非 JSON */ }
+  if (r.status === 401) { fatal("访问令牌不对。请用机器人启动日志里那条带 #token= 的链接打开本页。"); throw new Error("401"); }
+  if (!r.ok) {
+    let msg = (data && (data.error || data.detail)) || ("HTTP " + r.status);
+    if (typeof msg !== "string") msg = JSON.stringify(msg);
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function say(text, cls) { const m = $("msg"); m.textContent = text; m.className = cls || ""; }
+function markDirty() { dirty = true; $("save").disabled = !(current && current.editable); say("有未保存的修改", "warn"); }
+function splitList(s) { return s.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean); }
+function num(id) { const v = $(id).value.trim(); return v === "" ? null : Number(v); }
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props || {});
+  for (const k of kids) e.append(k);
+  return e;
+}
+function ago(ts) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (s < 60) return s + " 秒前";
+  if (s < 3600) return Math.round(s / 60) + " 分钟前";
+  return Math.round(s / 3600) + " 小时前";
+}
+
+// ---------- 配置表单 ----------
+function fill(c) {
+  current = c;
+  $("g_default").checked = c.groups.default_enabled;
+  groups = Object.entries(c.groups.overrides).map(([name, r]) =>
+    ({ name, enabled: r.enabled !== false, persona: r.persona || "" }));
+  renderGroups();
+  $("dry_run").checked = c.dry_run;
+  $("aliases").value = c.aliases.join("，");
+  $("require_at").checked = c.require_at;
+  $("owners").value = c.owners.join("，");
+  $("blocklist").value = c.blocklist.join("，");
+  $("persona").value = c.persona;
+  $("llm_base_url").value = c.llm.base_url;
+  $("llm_model").value = c.llm.model;
+  $("llm_api_key").value = "";
+  $("llm_api_key").placeholder = c.llm.api_key_set ? "已设置（留空 = 不修改）" : "未设置";
+  $("llm_key_hint").textContent = c.llm.api_key_set ? "出于安全，已保存的 key 不会显示；要换就填新的"
+    : (c.llm.api_key_from_env ? "当前使用环境变量 DEEPSEEK_API_KEY" : "未设置，也没有环境变量 DEEPSEEK_API_KEY，机器人将无法回复");
+  $("llm_key_hint").className = "hint" + (!c.llm.api_key_set && !c.llm.api_key_from_env ? " bad" : "");
+  $("llm_timeout").value = c.llm.timeout;
+  $("llm_retries").value = c.llm.retries;
+  $("t_interval").value = c.throttle.min_interval_sec;
+  $("t_hour").value = c.throttle.max_per_hour;
+  $("t_notice").value = c.throttle.notice;
+  $("t_cooldown").value = c.throttle.notice_cooldown_sec;
+  for (const k of ["context_messages", "summary_trigger", "max_segment_chars", "max_segments", "segment_delay_sec"]) $(k).value = c[k];
+  $("dsh_enabled").checked = c.dsh.enabled;
+  $("dsh_base_url").value = c.dsh.base_url;
+  $("dsh_token").value = "";
+  $("dsh_token").placeholder = c.dsh.token_set ? "已设置（留空 = 不修改）" : "未设置（不校验）";
+  $("dsh_token_hint").textContent = c.dsh.token_set ? "已保存的令牌不会显示；要换就填新的" : "";
+  $("dsh_timeout").value = c.dsh.timeout_sec;
+  $("dsh_poll").value = c.dsh.poll_sec;
+  $("dsh_ack").value = c.dsh.ack_text;
+  $("dsh_pending").value = c.dsh.max_pending;
+  const ro = c.readonly;
+  $("readonly").textContent = `数据目录：${ro.data_dir}　设置页地址：${ro.web_host}:${ro.web_port}（这几项改了要重启，只能在 config.yaml 里改）`;
+  dirty = false;
+  $("save").disabled = true;
+  if (!c.editable) say("当前运行方式不支持在页面上保存", "warn");
+}
+
+function renderGroups() {
+  const tb = $("g_rows"); tb.textContent = "";
+  if (!groups.length) tb.append(el("tr", {}, el("td", { colSpan: 4, className: "hint", textContent: "还没有任何群。从下面「最近出现的群」添加，或手动输入群名。" })));
+  groups.forEach((g, i) => {
+    const en = el("input", { type: "checkbox", checked: g.enabled });
+    en.onchange = () => { g.enabled = en.checked; markDirty(); };
+    const pe = el("textarea", { value: g.persona, placeholder: "留空 = 用默认人设" });
+    pe.style.minHeight = "2.4rem";
+    pe.oninput = () => { g.persona = pe.value; markDirty(); };
+    const del = el("button", { className: "danger", textContent: "删除" });
+    del.onclick = () => { groups.splice(i, 1); renderGroups(); renderRecent(lastState); markDirty(); };
+    tb.append(el("tr", {}, el("td", { textContent: g.name }), el("td", {}, en), el("td", {}, pe), el("td", {}, del)));
+  });
+}
+
+function addGroup(name) {
+  name = name.trim();
+  if (!name) return;
+  if (groups.some((g) => g.name === name)) { say("「" + name + "」已经在列表里了", "warn"); return; }
+  groups.push({ name, enabled: true, persona: "" });
+  renderGroups(); renderRecent(lastState); markDirty();
+}
+
+function collect() {
+  const overrides = {};
+  for (const g of groups) overrides[g.name] = { enabled: g.enabled, persona: g.persona.trim() };
+  const p = {
+    dry_run: $("dry_run").checked,
+    aliases: splitList($("aliases").value),
+    require_at: $("require_at").checked,
+    owners: splitList($("owners").value),
+    blocklist: splitList($("blocklist").value),
+    persona: $("persona").value.trim(),
+    context_messages: num("context_messages"),
+    summary_trigger: num("summary_trigger"),
+    max_segment_chars: num("max_segment_chars"),
+    max_segments: num("max_segments"),
+    segment_delay_sec: num("segment_delay_sec"),
+    groups: { default_enabled: $("g_default").checked, overrides },
+    llm: { base_url: $("llm_base_url").value.trim(), model: $("llm_model").value.trim(),
+           timeout: num("llm_timeout"), retries: num("llm_retries"), api_key: $("llm_api_key").value.trim() },
+    throttle: { min_interval_sec: num("t_interval"), max_per_hour: num("t_hour"),
+                notice: $("t_notice").value, notice_cooldown_sec: num("t_cooldown") },
+    dsh: { enabled: $("dsh_enabled").checked, base_url: $("dsh_base_url").value.trim(),
+           token: $("dsh_token").value.trim(), timeout_sec: num("dsh_timeout"), poll_sec: num("dsh_poll"),
+           ack_text: $("dsh_ack").value, max_pending: num("dsh_pending") },
+  };
+  return p;
+}
+
+async function save() {
+  const p = collect();
+  if (!p.aliases.length) { say("机器人称呼至少要有一个", "bad"); return; }
+  const empty = [...document.querySelectorAll("main input[type=number]")].find((e) => e.value.trim() === "" || isNaN(Number(e.value)));
+  if (empty) {
+    const lab = document.querySelector('label[for="' + empty.id + '"]');
+    say("「" + (lab ? lab.textContent : empty.id) + "」没填或不是数字", "bad");
+    empty.focus(); return;
+  }
+  if (p.dsh.enabled && !current.dsh.enabled && !confirm("确定启用 DSH？已授权的群里任何人 @ 机器人，都可能让 DSH 在这台电脑上执行操作。")) return;
+  $("save").disabled = true; say("保存中…");
+  try {
+    const r = await api("/api/config", p);
+    fill(r.config);
+    say("已保存，立即生效", "ok");
+  } catch (e) {
+    if (e.message !== "401") { say("没保存：" + e.message, "bad"); $("save").disabled = false; }
+  }
+}
+
+async function loadConfig() { fill(await api("/api/config")); say(""); }
+
+// ---------- 状态 ----------
+let lastState = null;
+
+function renderRecent(s) {
+  const tb = $("recent"); tb.textContent = "";
+  const chats = (s && s.recent_chats) || [];
+  if (!chats.length) { tb.append(el("tr", {}, el("td", { className: "hint", textContent: "还没收到任何群消息。让群里有人说句话，这里就会出现。" }))); return; }
+  for (const c of chats) {
+    const listed = groups.some((g) => g.name === c.chat_name || g.name === c.chat_id);
+    const btn = el("button", { textContent: listed ? "已在列表" : "添加", disabled: listed });
+    btn.onclick = () => addGroup(c.chat_name);
+    tb.append(el("tr", {},
+      el("td", { textContent: c.chat_name }),
+      el("td", { className: "hint", textContent: c.chat_id }),
+      el("td", { className: "hint", textContent: c.count + " 条 · " + ago(c.last_seen) }),
+      el("td", {}, btn)));
+  }
+}
+
+function renderGrants(s) {
+  const tb = $("grants"); tb.textContent = "";
+  if (!s.dsh_grants.length) { tb.append(el("tr", {}, el("td", { className: "hint", textContent: "没有群被授权" }))); return; }
+  for (const g of s.dsh_grants) {
+    const btn = el("button", { className: "danger", textContent: "收回" });
+    btn.onclick = async () => {
+      if (!confirm("收回「" + g.chat_name + "」的 DSH 授权？之后要重新授权，需主人在群里 @机器人 发「授权DSH」。")) return;
+      btn.disabled = true;
+      try { await api("/api/dsh/revoke", { chat_id: g.chat_id }); say("已收回「" + g.chat_name + "」的授权", "ok"); refresh(); }
+      catch (e) { if (e.message !== "401") say("收回失败：" + e.message, "bad"); btn.disabled = false; }
+    };
+    tb.append(el("tr", {},
+      el("td", { textContent: g.chat_name }),
+      el("td", { className: "hint", textContent: "授权人 " + g.granted_by + " · " + new Date(g.granted_at * 1000).toLocaleString() }),
+      el("td", {}, btn)));
+  }
+}
+
+async function refresh() {
+  let s;
+  try { s = await api("/api/state"); } catch (e) { if (e.message !== "401") say("连不上机器人：" + e.message, "bad"); return; }
+  lastState = s;
+  $("conn").textContent = s.connected ? "微信已连接" : "微信未连接";
+  $("conn").className = "pill " + (s.connected ? "ok" : "bad");
+  $("mode").textContent = s.dry_run ? "试运行（不真发）" : "正式发送";
+  $("mode").className = "pill " + (s.dry_run ? "warn" : "");
+  const st = $("status"); st.textContent = ""; st.className = "";
+  const line = (t, cls) => st.append(el("div", { textContent: t, className: cls || "" }));
+  line("已启用的群：" + (s.groups.length ? s.groups.join("、") : "（无）") + (s.default_enabled ? "（另外：没列出的群也会回复）" : ""));
+  line("待发队列：" + s.queue + "　已发：" + s.sent + "　运行：" + Math.floor(s.uptime_sec / 60) + " 分钟");
+  const names = { replied: "已回复", recorded: "只记录", throttled: "被节流", group_disabled: "群未启用", llm_failed: "模型失败",
+                  command: "主人指令", dsh_queued: "交给 DSH", dsh_busy: "DSH 太忙", blocked: "已屏蔽", ignored_self: "自己发的", ignored_private: "私聊" };
+  const cnt = Object.entries(s.counters).map(([k, v]) => (names[k] || k) + " " + v).join("　");
+  line("消息统计：" + (cnt || "（暂无）"), "hint");
+  line("DSH：" + (s.dsh_enabled ? "已启用" : "未启用") + "　已授权 " + s.dsh_grants.length + " 个群", s.dsh_enabled && s.dsh_grants.length ? "warn" : "");
+  renderRecent(s);
+  renderGrants(s);
+  const pre = $("logs");
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  pre.textContent = s.logs.join("\n");
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+async function runTest(btnId, path) {
+  const btn = $(btnId), out = $(btnId + "_out");
+  btn.disabled = true; out.textContent = "测试中…"; out.className = "hint";
+  try { const r = await api(path, {}); out.textContent = r.message; out.className = r.ok ? "ok" : "bad"; }
+  catch (e) { if (e.message !== "401") { out.textContent = e.message; out.className = "bad"; } }
+  btn.disabled = false;
+}
+
+// ---------- 启动 ----------
+if (!TOKEN) {
+  fatal("缺少访问令牌。请用机器人启动日志里那条带 #token= 的链接打开本页（令牌也保存在数据目录的 web_token 文件里）。");
+} else {
+  $("app").hidden = false;
+  for (const e of document.querySelectorAll("main input, main textarea")) {
+    if (e.id === "g_new") continue;
+    e.addEventListener(e.type === "checkbox" ? "change" : "input", markDirty);
+  }
+  $("save").onclick = save;
+  $("reload").onclick = () => { if (!dirty || confirm("放弃所有未保存的修改？")) loadConfig(); };
+  $("g_add").onclick = () => { addGroup($("g_new").value); $("g_new").value = ""; };
+  $("g_new").onkeydown = (e) => { if (e.key === "Enter") $("g_add").click(); };
+  $("test_llm").onclick = () => runTest("test_llm", "/api/test/llm");
+  $("test_dsh").onclick = () => runTest("test_dsh", "/api/test/dsh");
+  window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+  loadConfig().then(refresh).catch((e) => { if (e.message !== "401") say("加载失败：" + e.message, "bad"); });
+  setInterval(refresh, 3000);
+}
+</script>
+</body>
+</html>

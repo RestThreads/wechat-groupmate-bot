@@ -136,6 +136,8 @@ def _merge(doc: CommentedMap, patch: dict[str, Any]) -> None:
         if key not in _TOP:
             raise ConfigError(f"不能在页面上修改 {key}")
         if key not in _NESTED:
+            if value is None:
+                raise ConfigError(f"{key} 不能为空")
             doc[key] = _like(doc.get(key), value)
             continue
         if not isinstance(value, dict):
@@ -151,6 +153,8 @@ def _merge(doc: CommentedMap, patch: dict[str, Any]) -> None:
                 continue
             if (key, sub) in _SECRETS and not sub_value:
                 continue                              # 留空 = 保持原密钥
+            if sub_value is None:
+                raise ConfigError(f"{key}.{sub} 不能为空")
             if (key, sub) == ("groups", "overrides"):
                 _merge_overrides(node, sub_value)
             else:

@@ -5,3 +5,7 @@ __pycache__/
 config.yaml
 data/
 *.log
+config.yaml.bak
+.config-*.yaml
+build/
+dist/

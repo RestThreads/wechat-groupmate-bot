@@ -182,3 +182,13 @@ def test_empty_token_refused():
     t = FakeTransport()
     with pytest.raises(ValueError):
         create_app(RuntimeState(), Config, t, Outbox(t, Config), token="")
+
+
+def test_empty_value_rejected_not_silently_defaulted(live):
+    c, path, *_ = live
+    before = path.read_text(encoding="utf-8")
+    for bad in ({"context_messages": None}, {"throttle": {"max_per_hour": None}}):
+        r = c.post("/api/config", headers=H, json=bad)
+        assert r.status_code == 400 and "不能为空" in r.json()["error"], r.text
+    assert path.read_text(encoding="utf-8") == before
+    assert c.post("/api/config", headers=H, json={"llm": {"api_key": None}}).status_code == 200  # 密钥留空 = 不改
