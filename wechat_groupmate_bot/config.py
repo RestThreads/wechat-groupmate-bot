@@ -70,6 +70,19 @@ class ThrottleConfig:
 
 
 @dataclass
+class DshConfig:
+    """借用本机 DSH（经 dsh-wechat-bridge 插件接口）。只有主人授权过的群能用。"""
+
+    enabled: bool = False
+    base_url: str = "http://127.0.0.1:3080"
+    token: str = ""
+    timeout_sec: float = 300.0
+    poll_sec: float = 2.0
+    ack_text: str = "收到，我查一下，稍等～"
+    max_pending: int = 3
+
+
+@dataclass
 class GroupRule:
     enabled: bool | None = None
     persona: str | None = None
@@ -91,6 +104,8 @@ class Config:
     groups: dict[str, GroupRule] = field(default_factory=dict)
     llm: LLMConfig = field(default_factory=LLMConfig)
     throttle: ThrottleConfig = field(default_factory=ThrottleConfig)
+    owners: list[str] = field(default_factory=list)
+    dsh: DshConfig = field(default_factory=DshConfig)
     data_dir: str = "data"
     web_host: str = "127.0.0.1"
     web_port: int = 8765
@@ -114,6 +129,10 @@ class Config:
     def is_blocked(self, *names: str) -> bool:
         blocked = set(self.blocklist)
         return any(n and n in blocked for n in names)
+
+    def is_owner(self, sender_id: str) -> bool:
+        """只认 wxid：群昵称任何人都能改成一样的，不能用来判断主人。"""
+        return bool(sender_id) and sender_id in self.owners
 
     # ---- 解析 ----
     @classmethod
@@ -145,6 +164,17 @@ class Config:
             notice=str(th_d["notice"]) if "notice" in th_d and th_d["notice"] is not None else tb.notice,
             notice_cooldown_sec=_as_float(th_d.get("notice_cooldown_sec"), "throttle.notice_cooldown_sec", tb.notice_cooldown_sec),
         )
+        dsh_d = _section(d, "dsh")
+        db = DshConfig()
+        dsh = DshConfig(
+            enabled=bool(dsh_d.get("enabled", False)),
+            base_url=str(dsh_d.get("base_url") or db.base_url).rstrip("/"),
+            token=str(dsh_d.get("token") or ""),
+            timeout_sec=max(5.0, _as_float(dsh_d.get("timeout_sec"), "dsh.timeout_sec", db.timeout_sec)),
+            poll_sec=max(0.1, _as_float(dsh_d.get("poll_sec"), "dsh.poll_sec", db.poll_sec)),
+            ack_text=str(dsh_d["ack_text"]) if "ack_text" in dsh_d and dsh_d["ack_text"] is not None else db.ack_text,
+            max_pending=max(1, _as_int(dsh_d.get("max_pending"), "dsh.max_pending", db.max_pending)),
+        )
         groups: dict[str, GroupRule] = {}
         for name, rule in overrides.items():
             rule = rule or {}
@@ -170,6 +200,8 @@ class Config:
             groups=groups,
             llm=llm,
             throttle=throttle,
+            owners=_as_str_list(d.get("owners"), "owners"),
+            dsh=dsh,
             data_dir=str(d.get("data_dir") or defaults.data_dir),
             web_host=str(d.get("web_host") or defaults.web_host),
             web_port=_as_int(d.get("web_port"), "web_port", defaults.web_port),

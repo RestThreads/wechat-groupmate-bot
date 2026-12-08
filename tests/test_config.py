@@ -111,3 +111,39 @@ def test_store_hot_reloads_and_survives_bad_edit(tmp_path):
 def test_store_initial_load_failure_raises(tmp_path):
     with pytest.raises(Exception):
         ConfigStore(tmp_path / "missing.yaml")
+
+
+# ---- owners / dsh ----
+
+def test_dsh_defaults_are_off():
+    c = Config.from_dict({})
+    assert c.owners == []
+    assert c.dsh.enabled is False
+    assert c.dsh.base_url == "http://127.0.0.1:3080"
+    assert c.dsh.timeout_sec == 300 and c.dsh.poll_sec == 2 and c.dsh.max_pending == 3
+    assert c.dsh.ack_text
+
+
+def test_dsh_section_parsed():
+    c = Config.from_dict({
+        "owners": ["wxid_boss"],
+        "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9000/", "token": "t",
+                "timeout_sec": 60, "poll_sec": 0.5, "ack_text": "", "max_pending": 1},
+    })
+    assert c.dsh.enabled is True
+    assert c.dsh.base_url == "http://127.0.0.1:9000"     # 去掉末尾斜杠
+    assert c.dsh.token == "t" and c.dsh.timeout_sec == 60 and c.dsh.poll_sec == 0.5
+    assert c.dsh.ack_text == "" and c.dsh.max_pending == 1
+
+
+def test_is_owner_only_matches_wxid():
+    c = Config.from_dict({"owners": ["wxid_boss"]})
+    assert c.is_owner("wxid_boss")
+    assert not c.is_owner("")
+    assert not c.is_owner("老板")           # 昵称谁都能改，不认
+
+
+@pytest.mark.parametrize("bad", [{"owners": "wxid_boss"}, {"dsh": "on"}, {"dsh": {"timeout_sec": "x"}}])
+def test_invalid_owner_or_dsh_config(bad):
+    with pytest.raises(ConfigError):
+        Config.from_dict(bad)
