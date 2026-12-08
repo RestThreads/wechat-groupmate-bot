@@ -1,0 +1,6 @@
+wechat_groupmate_bot/wechat/windows_backend.py 中「搬运开始/搬运结束」之间的发送代码，
+移植自 dsh-wechat-bridge 的 bridge/wechat_bridge.py（MIT License）：
+  上游  https://github.com/Yuuyuko-uu/dsh-wechat-bridge
+  修改版 https://github.com/thawline/dsh-wechat-bridge
+读微信本地库与 UI 自动化的底座是 wechatauto-replica：
+  https://github.com/fanyuantaier/wechatauto-replica
