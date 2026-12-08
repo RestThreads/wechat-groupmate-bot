@@ -20,8 +20,9 @@ class FakeClient:
     def __init__(self, result):
         self.result, self.asked, self.closed = result, [], False
 
-    def ask(self, task, sender_name, sender_id, group_name):
+    def ask(self, task, sender_name, sender_id, group_name, chat_id="", session_id=""):
         self.asked.append((task, sender_name, sender_id, group_name))
+        self.sessions = getattr(self, "sessions", []) + [(chat_id, session_id)]
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -93,7 +94,7 @@ def test_timeout_then_next_job_runs_normally():
     results = [DshResult(False, error="超时", timed_out=True), DshResult(True, text="ok")]
 
     class Seq(FakeClient):
-        def ask(self, task, sender_name, sender_id, group_name):
+        def ask(self, task, sender_name, sender_id, group_name, chat_id="", session_id=""):
             self.asked.append(task)
             return results.pop(0)
 
@@ -119,3 +120,38 @@ def test_default_factory_builds_headless_from_config(tmp_path):
     assert isinstance(c, DshHeadless)
     assert (c._command, c._mode, c._timeout, c._fallback_key) == ("C:/dsh.cmd", "workspace-write", 60, "sk-x")
     assert c._workdir == tmp_path / "dsh-work"
+
+
+def test_group_session_saved_and_reused_and_completion_logged():
+    from wechat_groupmate_bot.core.grants import GrantStore
+
+    cfg = Config.from_dict({"dry_run": False, "segment_delay_sec": 0})
+    mem, transport, logs = MemoryStore(), FakeTransport(), []
+    box = Outbox(transport, lambda: cfg, logs.append, lambda s: None)
+    store = GrantStore()
+    client = FakeClient(DshResult(True, text="ok", session_id="session-1", elapsed_sec=42.3))
+    worker = DshWorker(lambda c: client, Agent(FakeLLM(), mem, logs.append), mem, box, lambda: cfg,
+                       logs.append, sessions=store)
+    worker.submit(job("一"))
+    worker.run_once()
+    assert client.sessions == [("g@chatroom", "")]                 # 第一次：新建
+    assert store.get_session("g@chatroom") == "session-1"
+    worker.submit(job("二"))
+    worker.run_once()
+    assert client.sessions[-1] == ("g@chatroom", "session-1")      # 之后：续用
+    assert any("DSH 完成" in l and "42" in l for l in logs), logs
+
+
+def test_failed_run_with_new_session_still_remembers_it():
+    from wechat_groupmate_bot.core.grants import GrantStore
+
+    cfg = Config.from_dict({"dry_run": False, "segment_delay_sec": 0})
+    mem, transport, logs = MemoryStore(), FakeTransport(), []
+    box = Outbox(transport, lambda: cfg, logs.append, lambda s: None)
+    store = GrantStore()
+    client = FakeClient(DshResult(False, error="超时", timed_out=True, session_id="session-2"))
+    worker = DshWorker(lambda c: client, Agent(FakeLLM(), mem, logs.append), mem, box, lambda: cfg,
+                       logs.append, sessions=store)
+    worker.submit(job())
+    worker.run_once()
+    assert store.get_session("g@chatroom") == "session-2"

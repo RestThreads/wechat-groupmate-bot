@@ -6,11 +6,13 @@ import re
 GRANT = "grant"
 REVOKE = "revoke"
 STATUS = "status"
+RESET = "reset"
 
 _PATTERNS = (
     (re.compile(r"^授权dsh$"), GRANT),
     (re.compile(r"^(取消|收回|撤销)授权dsh$"), REVOKE),
     (re.compile(r"^dsh状态$"), STATUS),
+    (re.compile(r"^(重置|清空|新建)dsh会话$"), RESET),
 )
 
 

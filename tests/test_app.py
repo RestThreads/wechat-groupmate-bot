@@ -77,14 +77,14 @@ class FakeDsh:
     def __init__(self):
         self.asked = []
 
-    def ask(self, task, sender_name, sender_id, group_name):
+    def ask(self, task, sender_name, sender_id, group_name, chat_id="", session_id=""):
         from wechat_groupmate_bot.core.dsh import DshResult
 
-        self.asked.append((task, group_name))
-        return DshResult(True, text="上海 晴")
+        self.asked.append((task, group_name, session_id))
+        return DshResult(True, text="上海 晴", session_id="session-e2e")
 
     def ping(self):
-        return True, "DSH 插件在线（测试）"
+        return True, "DSH 可用（测试）"
 
 
 def test_end_to_end_grant_then_dsh_query(tmp_path, monkeypatch):
@@ -104,7 +104,8 @@ def test_end_to_end_grant_then_dsh_query(tmp_path, monkeypatch):
         texts = [x for _, x in t.sent]
         assert texts[0].startswith("已授权本群使用 DSH")
         assert texts[1:] == ["收到", "上海今天晴～"]
-        assert dsh.asked == [("查上海天气", "测试群")]
+        assert dsh.asked == [("查上海天气", "测试群", "")]
+        assert bot.grants.get_session("测试群@chatroom") == "session-e2e"   # 下次就续用这个会话
         assert any("已授权的群" in l for l in bot.state.snapshot()["logs"])
     finally:
         bot.stop()

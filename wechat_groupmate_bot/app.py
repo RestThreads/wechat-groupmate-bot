@@ -79,7 +79,7 @@ def build_bot(
     outbox = Outbox(transport, store.get, state.log)
     agent = Agent(llm, memory, state.log)
     factory = dsh_client_factory or default_client_factory(state.log)
-    worker = DshWorker(factory, agent, memory, outbox, store.get, state.log, state.count)
+    worker = DshWorker(factory, agent, memory, outbox, store.get, state.log, state.count, sessions=grants)
 
     def dsh_ping() -> tuple[bool, str]:
         client = factory(store.get())
@@ -114,6 +114,7 @@ def _serve_web(bot: Bot) -> None:
         token=token, config_path=bot.config_path,
         reload_cfg=lambda: bot.store.reload_if_changed(force=True),
         test_llm=bot.llm_ping, test_dsh=bot.dsh_ping,
+        dsh_logs_dir=Path(cfg.data_dir) / "dsh-logs",
     )
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.web_host, port=cfg.web_port, log_level="warning"))
     threading.Thread(target=server.run, name="web", daemon=True).start()

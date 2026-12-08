@@ -1,4 +1,4 @@
-"""DSH 授权：哪些群被主人授权可以调用 DSH。持久化，直到主人收回。"""
+"""DSH 授权：哪些群被主人授权可以调用 DSH（持久化，直到主人收回）；以及每个群自己的 DSH 会话 id。"""
 from __future__ import annotations
 
 import sqlite3
@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS dsh_grants (
     chat_name  TEXT NOT NULL,
     granted_by TEXT NOT NULL,
     granted_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dsh_sessions (
+    chat_id    TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    updated_at REAL NOT NULL
 );
 """
 
@@ -52,6 +57,7 @@ class GrantStore:
         """收回；本来就没授权返回 False。"""
         with self._lock:
             cur = self._conn.execute("DELETE FROM dsh_grants WHERE chat_id=?", (chat_id,))
+            self._conn.execute("DELETE FROM dsh_sessions WHERE chat_id=?", (chat_id,))   # 收回就不留上下文
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -66,3 +72,26 @@ class GrantStore:
                 "SELECT chat_id, chat_name, granted_by, granted_at FROM dsh_grants ORDER BY granted_at"
             ).fetchall()
         return [Grant(*r) for r in rows]
+
+    # ---- 每个群自己的 DSH 会话 ----
+
+    def get_session(self, chat_id: str) -> str:
+        with self._lock:
+            r = self._conn.execute("SELECT session_id FROM dsh_sessions WHERE chat_id=?", (chat_id,)).fetchone()
+        return r[0] if r else ""
+
+    def set_session(self, chat_id: str, session_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO dsh_sessions (chat_id, session_id, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET session_id=excluded.session_id, updated_at=excluded.updated_at",
+                (chat_id, session_id, time.time()),
+            )
+            self._conn.commit()
+
+    def reset_session(self, chat_id: str) -> bool:
+        """忘掉这个群的会话，下次用 DSH 时新建；本来就没有返回 False。"""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM dsh_sessions WHERE chat_id=?", (chat_id,))
+            self._conn.commit()
+            return cur.rowcount > 0

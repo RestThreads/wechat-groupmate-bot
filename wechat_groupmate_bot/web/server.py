@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import hmac
+import json
 import os
+import re
 import secrets
 from importlib import resources
 from pathlib import Path
@@ -16,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from ..config import Config, ConfigError
 from ..config_edit import apply_patch, editable_view
+from ..core.dsh import chat_dir_name, describe_event
 from ..core.grants import GrantStore
 from ..core.outbox import Outbox
 from ..runtime import RuntimeState
@@ -23,6 +26,7 @@ from ..wechat.transport import ChatTransport
 
 TOKEN_FILE = "web_token"
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_RUN_NAME = re.compile(r"[0-9A-Za-z_.-]{1,80}\.jsonl")
 
 
 def load_or_create_token(data_dir: str | Path) -> str:
@@ -67,6 +71,7 @@ def create_app(
     reload_cfg: Callable[[], Any] | None = None,
     test_llm: Callable[[], tuple[bool, str]] | None = None,
     test_dsh: Callable[[], tuple[bool, str]] | None = None,
+    dsh_logs_dir: str | Path | None = None,
 ) -> FastAPI:
     if not token:
         raise ValueError("设置页必须有访问令牌")
@@ -105,7 +110,7 @@ def create_app(
             "dsh_enabled": cfg.dsh.enabled,
             "dsh_grants": [
                 {"chat_id": g.chat_id, "chat_name": g.chat_name, "granted_by": g.granted_by,
-                 "granted_at": g.granted_at}
+                 "granted_at": g.granted_at, "session_id": grants.get_session(g.chat_id)}
                 for g in (grants.list() if grants else [])
             ],
             **state.snapshot(),
@@ -136,6 +141,50 @@ def create_app(
         removed = grants.revoke(chat_id)
         state.log(f"设置页收回了 DSH 授权：{chat_id}（之前{'有' if removed else '没有'}授权）")
         return JSONResponse({"ok": True, "removed": removed})
+
+    @app.post("/api/dsh/reset")
+    def api_reset(body: dict = Body(...)) -> JSONResponse:
+        chat_id = str(body.get("chat_id") or "")
+        if grants is None or not chat_id:
+            return JSONResponse({"error": "缺少 chat_id"}, status_code=400)
+        removed = grants.reset_session(chat_id)
+        state.log(f"设置页重置了 DSH 会话：{chat_id}")
+        return JSONResponse({"ok": True, "removed": removed})
+
+    def _runs_folder(chat_id: str) -> Path | None:
+        if dsh_logs_dir is None or not chat_id:
+            return None
+        return Path(dsh_logs_dir) / chat_dir_name(chat_id)
+
+    @app.get("/api/dsh/runs")
+    def api_runs(chat_id: str = "") -> JSONResponse:
+        folder = _runs_folder(chat_id)
+        if folder is None:
+            return JSONResponse({"runs": []})
+        files = sorted(folder.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:20]
+        return JSONResponse({"runs": [{"name": f.name, "size": f.stat().st_size, "mtime": f.stat().st_mtime}
+                                      for f in files]})
+
+    @app.get("/api/dsh/run")
+    def api_run(chat_id: str = "", name: str = "") -> JSONResponse:
+        folder = _runs_folder(chat_id)
+        if folder is None or not _RUN_NAME.fullmatch(name):
+            return JSONResponse({"error": "参数不对"}, status_code=400)
+        path = folder / name
+        if not path.is_file():
+            return JSONResponse({"error": "找不到这次记录"}, status_code=404)
+        steps, final = [], ""
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict) or ev.get("type") == "status":
+                continue
+            if ev.get("type") == "final":
+                final = str(ev.get("text") or "")
+            steps.append(describe_event(ev))
+        return JSONResponse({"steps": steps[-300:], "final": final})
 
     def _run_test(fn: Callable[[], tuple[bool, str]] | None, what: str) -> dict:
         if fn is None:

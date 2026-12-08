@@ -195,7 +195,7 @@ def test_non_owner_cannot_grant():
     router, box, t, _, grants, *_ = build_dsh()
     assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
     assert not grants.is_granted("测试群@chatroom")
-    assert sent_texts(box, t) == ["只有主人可以授权 DSH"]
+    assert sent_texts(box, t) == ["只有主人可以操作 DSH"]
 
 
 def test_owner_with_same_nickname_but_other_wxid_is_not_owner():
@@ -243,7 +243,7 @@ def test_non_owner_command_spam_is_throttled():
     router, box, t, *_ = build_dsh()
     for _ in range(3):
         assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
-    assert sent_texts(box, t) == ["只有主人可以授权 DSH"]
+    assert sent_texts(box, t) == ["只有主人可以操作 DSH"]
 
 
 def test_mention_logs_sender_wxid():
@@ -269,3 +269,13 @@ def test_dsh_disabled_does_not_spam_reason_log():
     router, *_ = build_dsh(dsh_enabled=False)
     router.handle(make_group_event("@小助手 查下天气"))
     assert not any("未授权" in l for l in router.logs)
+
+
+def test_owner_resets_dsh_session():
+    router, box, t, llm, grants, *_ = build_dsh()
+    grants.set_session("测试群@chatroom", "session-x")
+    assert router.handle(owner_event("@小助手 重置DSH会话")) == R.COMMAND
+    assert grants.get_session("测试群@chatroom") == ""
+    assert "新的 DSH 会话" in sent_texts(box, t)[-1]
+    assert router.handle(make_group_event("@小助手 重置DSH会话")) == R.COMMAND      # 非主人
+    assert sent_texts(box, t)[-1] == "只有主人可以操作 DSH"

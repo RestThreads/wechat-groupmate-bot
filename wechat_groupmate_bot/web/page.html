@@ -146,6 +146,11 @@
     </div>
     <h3 style="font-size:14px;margin:1rem 0 .4rem">已授权的群 <span class="hint">（这里只能收回）</span></h3>
     <table><tbody id="grants"></tbody></table>
+    <div id="runs_box" hidden style="margin-top:.8rem">
+      <h3 style="font-size:14px;margin:0 0 .4rem"><span id="runs_title"></span> <button id="runs_close">收起</button></h3>
+      <div class="row" id="runs_list"></div>
+      <pre id="run_view" style="margin-top:.6rem" hidden></pre>
+    </div>
   </section>
 
   <section>
@@ -354,18 +359,52 @@ function renderGrants(s) {
   const tb = $("grants"); tb.textContent = "";
   if (!s.dsh_grants.length) { tb.append(el("tr", {}, el("td", { className: "hint", textContent: "没有群被授权" }))); return; }
   for (const g of s.dsh_grants) {
-    const btn = el("button", { className: "danger", textContent: "收回" });
-    btn.onclick = async () => {
-      if (!confirm("收回「" + g.chat_name + "」的 DSH 授权？之后要重新授权，需主人在群里 @机器人 发「授权DSH」。")) return;
-      btn.disabled = true;
+    const revoke = el("button", { className: "danger", textContent: "收回" });
+    revoke.onclick = async () => {
+      if (!confirm("收回「" + g.chat_name + "」的 DSH 授权？本群的 DSH 会话也会一起清掉。之后要重新授权，需主人在群里 @机器人 发「授权DSH」。")) return;
+      revoke.disabled = true;
       try { await api("/api/dsh/revoke", { chat_id: g.chat_id }); say("已收回「" + g.chat_name + "」的授权", "ok"); refresh(); }
-      catch (e) { if (e.message !== "401") say("收回失败：" + e.message, "bad"); btn.disabled = false; }
+      catch (e) { if (e.message !== "401") say("收回失败：" + e.message, "bad"); revoke.disabled = false; }
     };
+    const reset = el("button", { textContent: "重置会话", disabled: !g.session_id });
+    reset.onclick = async () => {
+      if (!confirm("重置「" + g.chat_name + "」的 DSH 会话？下次会开新会话，之前查过的内容 DSH 就不记得了。")) return;
+      reset.disabled = true;
+      try { await api("/api/dsh/reset", { chat_id: g.chat_id }); say("已重置「" + g.chat_name + "」的 DSH 会话", "ok"); refresh(); }
+      catch (e) { if (e.message !== "401") say("重置失败：" + e.message, "bad"); reset.disabled = false; }
+    };
+    const runs = el("button", { textContent: "查看过程" });
+    runs.onclick = () => showRuns(g);
     tb.append(el("tr", {},
       el("td", { textContent: g.chat_name }),
-      el("td", { className: "hint", textContent: "授权人 " + g.granted_by + " · " + new Date(g.granted_at * 1000).toLocaleString() }),
-      el("td", {}, btn)));
+      el("td", { className: "hint", textContent: "会话 " + (g.session_id ? "…" + g.session_id.slice(-8) : "（还没有，下次使用时新建）")
+                 + " · 授权人 " + g.granted_by + " · " + new Date(g.granted_at * 1000).toLocaleString() }),
+      el("td", {}, el("div", { className: "row" }, runs, reset, revoke))));
   }
+}
+
+async function showRuns(g) {
+  $("runs_box").hidden = false; $("run_view").hidden = true;
+  $("runs_title").textContent = "「" + g.chat_name + "」最近的 DSH 任务";
+  const list = $("runs_list"); list.textContent = "加载中…";
+  try {
+    const r = await api("/api/dsh/runs?chat_id=" + encodeURIComponent(g.chat_id));
+    list.textContent = "";
+    if (!r.runs.length) { list.append(el("span", { className: "hint", textContent: "还没有记录" })); return; }
+    for (const run of r.runs) {
+      const b = el("button", { textContent: new Date(run.mtime * 1000).toLocaleString() });
+      b.onclick = () => showRun(g, run.name);
+      list.append(b);
+    }
+  } catch (e) { if (e.message !== "401") list.textContent = "加载失败：" + e.message; }
+}
+
+async function showRun(g, name) {
+  const v = $("run_view"); v.hidden = false; v.textContent = "加载中…";
+  try {
+    const r = await api("/api/dsh/run?chat_id=" + encodeURIComponent(g.chat_id) + "&name=" + encodeURIComponent(name));
+    v.textContent = r.steps.join("\n") + "\n\n—— 最终结果 ——\n" + (r.final || "（没有结果）");
+  } catch (e) { if (e.message !== "401") v.textContent = "加载失败：" + e.message; }
 }
 
 async function refresh() {
@@ -417,6 +456,7 @@ if (!TOKEN) {
   $("g_new").onkeydown = (e) => { if (e.key === "Enter") $("g_add").click(); };
   $("test_llm").onclick = () => runTest("test_llm", "/api/test/llm");
   $("test_dsh").onclick = () => runTest("test_dsh", "/api/test/dsh");
+  $("runs_close").onclick = () => { $("runs_box").hidden = true; };
   window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
   loadConfig().then(refresh).catch((e) => { if (e.message !== "401") say("加载失败：" + e.message, "bad"); });
   setInterval(refresh, 3000);

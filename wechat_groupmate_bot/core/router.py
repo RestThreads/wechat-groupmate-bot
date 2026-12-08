@@ -8,7 +8,7 @@ from ..config import Config
 from ..wechat.mention import is_mentioned, strip_bot_mentions
 from ..wechat.transport import Event
 from .agent import BOT_LABEL, Agent
-from .commands import GRANT, REVOKE, parse_command
+from .commands import GRANT, RESET, REVOKE, parse_command
 from .dsh_worker import DshJob, DshWorker
 from .grants import GrantStore
 from .memory import MemoryStore
@@ -29,7 +29,7 @@ DSH_QUEUED = "dsh_queued"
 DSH_BUSY = "dsh_busy"
 
 BUSY_TEXT = "手上的活太多了，稍后再 @ 我吧"
-NOT_OWNER_TEXT = "只有主人可以授权 DSH"
+NOT_OWNER_TEXT = "只有主人可以操作 DSH"
 
 
 class Router:
@@ -152,8 +152,14 @@ class Router:
             removed = self._grants.revoke(ev.chat_id)
             self._log(f"[{ev.chat_name}] 主人收回 DSH 授权（之前{'有' if removed else '没有'}授权）")
             return "已收回本群的 DSH 授权" if removed else "本群本来就没有授权 DSH"
+        if cmd == RESET:
+            had = self._grants.reset_session(ev.chat_id)
+            self._log(f"[{ev.chat_name}] 主人重置了 DSH 会话（之前{'有' if had else '没有'}会话）")
+            return "好的，下次用 DSH 会开一个新的 DSH 会话，之前查过的内容它就不记得了"
         granted = self._grants.is_granted(ev.chat_id)
-        parts = [f"本群 DSH：{'已授权' if granted else '未授权'}", f"功能{'已开启' if cfg.dsh.enabled else '未开启'}"]
+        sid = self._grants.get_session(ev.chat_id)
+        parts = [f"本群 DSH：{'已授权' if granted else '未授权'}", f"功能{'已开启' if cfg.dsh.enabled else '未开启'}",
+                 f"会话：{sid[-8:] if sid else '还没有（下次使用时新建）'}"]
         if cfg.dsh.enabled and self._dsh_ping is not None:
             parts.append(self._dsh_ping()[1])
         return "；".join(parts)

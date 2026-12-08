@@ -191,3 +191,34 @@ def test_empty_value_rejected_not_silently_defaulted(live):
         assert r.status_code == 400 and "不能为空" in r.json()["error"], r.text
     assert path.read_text(encoding="utf-8") == before
     assert c.post("/api/config", headers=H, json={"llm": {"api_key": None}}).status_code == 200  # 密钥留空 = 不改
+
+
+def test_grants_show_session_and_can_reset():
+    grants = GrantStore()
+    grants.grant("a@chatroom", "周末群", "wxid_boss")
+    grants.set_session("a@chatroom", "session-abc")
+    c = make(Config(), grants)
+    g = c.get("/api/state", headers=H).json()["dsh_grants"][0]
+    assert g["session_id"] == "session-abc"
+    assert c.post("/api/dsh/reset", headers=H, json={"chat_id": "a@chatroom"}).json() == {"ok": True, "removed": True}
+    assert grants.get_session("a@chatroom") == ""
+    assert grants.is_granted("a@chatroom")                     # 重置会话不影响授权
+
+
+def test_dsh_runs_list_and_view(tmp_path):
+    folder = tmp_path / "dsh-logs" / "a_chatroom"
+    folder.mkdir(parents=True)
+    (folder / "20261208-180000.jsonl").write_text(
+        '{"type":"session","sessionId":"s1"}\n'
+        '{"type":"tool_call","name":"ego_navigate","url":"https://aramkit.cn/x"}\n'
+        'not json\n'
+        '{"type":"final","sessionId":"s1","reason":{"kind":"completed"},"text":"三场都赢了"}\n',
+        encoding="utf-8")
+    c = make(Config(), GrantStore(), dsh_logs_dir=tmp_path / "dsh-logs")
+    runs = c.get("/api/dsh/runs", headers=H, params={"chat_id": "a@chatroom"}).json()["runs"]
+    assert [r["name"] for r in runs] == ["20261208-180000.jsonl"]
+    body = c.get("/api/dsh/run", headers=H, params={"chat_id": "a@chatroom", "name": runs[0]["name"]}).json()
+    assert any("ego_navigate" in s and "aramkit" in s for s in body["steps"])
+    assert body["final"] == "三场都赢了"
+    for bad in ("../../config.yaml", "x.txt", "..\\a.jsonl"):
+        assert c.get("/api/dsh/run", headers=H, params={"chat_id": "a@chatroom", "name": bad}).status_code == 400

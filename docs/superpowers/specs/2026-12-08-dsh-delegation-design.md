@@ -6,6 +6,12 @@
 > 任务从标准输入传入，标准输出即结果；工作目录是 `data/dsh-work`；权限默认 `read-only`（能联网搜索、看网页，不能改东西）；
 > 超时连进程树一起结束。配置项 `dsh.base_url / token / poll_sec` 换成 `dsh.command / permission_mode`。
 > 授权、指令、模型何时调用、结果整理这些部分不变。下文中关于插件接口、`drain()` 防错位的内容已过时。
+>
+> **再次更新：每个群一个独立的 DSH 会话。** 改用 `--json` 输出：第一行 `{"type":"session","sessionId":…}`，
+> 最后一行 `{"type":"final","text":…,"reason":{"kind":…}}`，启动失败为 `{"type":"error","message":…}`。
+> 会话 id 存在 `dsh_sessions` 表（chat_id → session_id），之后用 `--session-id` 续用；DSH 的会话和工作目录绑定，
+> 所以每个群的工作目录是 `data/dsh-work/<群>/`。续不上（不存在 / 目录不符 / 锁住）就新建；收回授权会清掉会话；
+> 主人指令「重置DSH会话」或设置页按钮可手动清。全部事件存到 `data/dsh-logs/<群>/`，设置页可查看。
 
 日期：2026-12-08
 状态：已与用户逐段确认

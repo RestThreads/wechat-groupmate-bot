@@ -29,3 +29,17 @@ def test_shares_file_with_memory_store(tmp_path):
     m.add("a@chatroom", "甲", "hi")
     g.grant("a@chatroom", "周末群", "wxid_boss")
     assert m.recent("a@chatroom", 1)[0].text == "hi" and g.is_granted("a@chatroom")
+
+
+def test_dsh_session_per_group_and_cleared_on_revoke():
+    g = GrantStore()
+    assert g.get_session("a@chatroom") == ""
+    g.set_session("a@chatroom", "session-a")
+    g.set_session("b@chatroom", "session-b")
+    g.set_session("a@chatroom", "session-a2")
+    assert g.get_session("a@chatroom") == "session-a2" and g.get_session("b@chatroom") == "session-b"
+    assert g.reset_session("a@chatroom") is True and g.get_session("a@chatroom") == ""
+    assert g.reset_session("a@chatroom") is False
+    g.grant("b@chatroom", "乙群", "wxid_boss")
+    g.revoke("b@chatroom")
+    assert g.get_session("b@chatroom") == ""          # 收回授权连会话一起清掉

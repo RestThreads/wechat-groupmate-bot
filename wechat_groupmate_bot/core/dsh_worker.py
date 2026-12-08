@@ -1,6 +1,7 @@
 """后台执行 DSH 任务：串行、一次一个；收消息的线程只管把任务放进来，不等结果。
 
 每个任务起一个独立的 dsh 进程，超时就连进程一起结束，不存在「迟到的结果串到下一个任务」的问题。
+每个群有自己的 DSH 会话：第一次新建，会话 id 存进数据库，之后续用。
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from typing import Callable, Protocol
 
 from ..config import Config
 from .agent import BOT_LABEL, Agent, PendingDsh
+from .grants import GrantStore
 from pathlib import Path
 
 from .dsh import DshHeadless, DshResult
@@ -23,7 +25,8 @@ TIMEOUT_TEXT = "DSH 查太久了，这次先算了"
 
 
 class DshAsker(Protocol):
-    def ask(self, task: str, sender_name: str, sender_id: str, group_name: str) -> DshResult: ...
+    def ask(self, task: str, sender_name: str, sender_id: str, group_name: str,
+            chat_id: str = "", session_id: str = "") -> DshResult: ...
 
 
 def default_client_factory(log: Callable[[str], None]) -> Callable[[Config], DshHeadless]:
@@ -32,7 +35,8 @@ def default_client_factory(log: Callable[[str], None]) -> Callable[[Config], Dsh
         d = cfg.dsh
         return DshHeadless(
             command=d.command, permission_mode=d.permission_mode, timeout_sec=d.timeout_sec,
-            workdir=Path(cfg.data_dir) / "dsh-work", fallback_api_key=cfg.llm.resolve_api_key(), log=log,
+            workdir=Path(cfg.data_dir) / "dsh-work", logs_dir=Path(cfg.data_dir) / "dsh-logs",
+            fallback_api_key=cfg.llm.resolve_api_key(), log=log,
         )
     return make
 
@@ -56,8 +60,10 @@ class DshWorker:
         get_cfg: Callable[[], Config],
         log: Callable[[str], None] = print,
         count: Callable[[str], None] = lambda key: None,
+        sessions: GrantStore | None = None,
     ) -> None:
         self._factory = client_factory
+        self._sessions = sessions
         self._agent = agent
         self._memory = memory
         self._outbox = outbox
@@ -90,14 +96,19 @@ class DshWorker:
         client = None
         try:
             client = self._factory(cfg)
-            result = client.ask(job.pending.task, job.sender_name, job.sender_id, job.chat_name)
+            sid = self._sessions.get_session(job.chat_id) if self._sessions else ""
+            result = client.ask(job.pending.task, job.sender_name, job.sender_id, job.chat_name,
+                                chat_id=job.chat_id, session_id=sid)
         except Exception as e:  # noqa: BLE001  任何异常都要给群里一个交代
             result = DshResult(False, error=repr(e))
         finally:
             close = getattr(client, "close", None)
             if callable(close):
                 close()
+        if self._sessions is not None and result.session_id:
+            self._sessions.set_session(job.chat_id, result.session_id)
         if result.ok:
+            self._log(f"[{job.chat_name}] DSH 完成（{result.elapsed_sec:.0f} 秒）：{' '.join(result.text.split())[:60]}")
             segments = self._agent.finish(job.pending, result.text, cfg)
             self._count("dsh_ok")
         else:
