@@ -1,8 +1,13 @@
-"""对话层：拼提示词 → 调模型 → 拆成适合发微信的几段。第一期不带工具。"""
+"""对话层：拼提示词 → 调模型 → 拆成适合发微信的几段。
+
+唯一的工具是 ask_dsh：只在主人授权过的群里提供，把任务交给本机 DSH，结果回来后再整理。
+"""
 from __future__ import annotations
 
+import json
 import re
-from typing import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Callable, Sequence
 
 from ..config import Config
 from ..wechat.transport import Event
@@ -12,6 +17,59 @@ from .memory import MemoryStore, StoredMessage
 BOT_LABEL = "我"
 _SENT_SPLIT = re.compile(r"(?<=[。！？!?…])")
 _BOT_PREFIX = re.compile(rf"^\s*{BOT_LABEL}\s*[:：]\s*")
+
+ASK_DSH_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "ask_dsh",
+        "description": (
+            "把需要上网查资料、打开指定网站、或使用电脑工具才能完成的任务交给助手 DSH 执行，"
+            "它会返回结果文本。闲聊或你自己就能回答的问题不要用。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "交给 DSH 的任务：写清楚要查什么、去哪个网站、需要什么样的结果。",
+                },
+            },
+            "required": ["task"],
+        },
+    },
+}
+
+_DSH_HINT = (
+    "\n\n你可以调用 ask_dsh 工具，让助手 DSH 上网查资料或操作电脑。"
+    "只在确实需要实时信息或外部网站数据时使用；拿到结果后用自己的话简短告诉群友。"
+)
+_SKIPPED_CALL = "（未执行：一次只处理一个任务）"
+
+
+@dataclass
+class PendingDsh:
+    """模型要求调用 ask_dsh，等 DSH 结果回来后用 finish() 续接。"""
+
+    task: str
+    call_id: str
+    messages: list[dict[str, Any]]                 # 已含带 tool_calls 的 assistant 消息
+    other_call_ids: tuple[str, ...] = ()           # 同时请求的其他调用，续接时给占位结果
+
+
+@dataclass
+class Reply:
+    segments: list[str] = field(default_factory=list)
+    dsh: PendingDsh | None = None
+
+
+def _parse_task(arguments: str) -> str:
+    try:
+        data = json.loads(arguments or "")
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("task") or "").strip()
 
 
 def build_messages(
@@ -90,6 +148,48 @@ class Agent:
             return []
         raw = _BOT_PREFIX.sub("", raw)
         return split_reply(raw, cfg.max_segment_chars, cfg.max_segments)
+
+    def respond(self, ev: Event, cfg: Config, question: str, persona: str,
+                allow_dsh: bool = False) -> Reply:
+        """allow_dsh=False 时与 reply() 完全相同；为 True 时给模型 ask_dsh 工具。"""
+        if not allow_dsh:
+            return Reply(self.reply(ev, cfg, question, persona))
+        history = self._memory.recent(ev.chat_id, cfg.context_messages)
+        summary = self._memory.get_summary(ev.chat_id)
+        messages = build_messages(persona, summary, history, ev.sender_name, question)
+        messages[0]["content"] += _DSH_HINT
+        try:
+            r = self._llm.chat(messages, tools=[ASK_DSH_TOOL], tool_choice="auto")
+        except LLMError as e:
+            self._log(f"[{ev.chat_name}] 模型调用失败，本次不回复：{e}")
+            return Reply()
+        calls = [c for c in r.tool_calls if c.name == "ask_dsh"]
+        if calls:
+            task = _parse_task(calls[0].arguments)
+            if task:
+                return Reply(dsh=PendingDsh(
+                    task=task,
+                    call_id=calls[0].id,
+                    messages=messages + [r.assistant_message()],
+                    other_call_ids=tuple(c.id for c in r.tool_calls if c.id != calls[0].id),
+                ))
+            self._log(f"[{ev.chat_name}] ask_dsh 参数无效，忽略：{calls[0].arguments[:80]!r}")
+        text = _BOT_PREFIX.sub("", r.text)
+        return Reply(split_reply(text, cfg.max_segment_chars, cfg.max_segments))
+
+    def finish(self, pending: PendingDsh, result: str, cfg: Config) -> list[str]:
+        """把 DSH 的结果交回模型整理成群聊语气；模型失败就直接发原文（已经回过「收到」，不能沉默）。"""
+        messages = list(pending.messages)
+        messages.append({"role": "tool", "tool_call_id": pending.call_id, "content": result})
+        for cid in pending.other_call_ids:
+            messages.append({"role": "tool", "tool_call_id": cid, "content": _SKIPPED_CALL})
+        text = ""
+        try:
+            text = self._llm.chat(messages, tools=[ASK_DSH_TOOL], tool_choice="none").text
+        except LLMError as e:
+            self._log(f"模型整理 DSH 结果失败，直接发原文：{e}")
+        text = _BOT_PREFIX.sub("", text) if text else result
+        return split_reply(text, cfg.max_segment_chars, cfg.max_segments)
 
     def summarize(self, old_summary: str, msgs: Sequence[StoredMessage]) -> str:
         lines = "\n".join(f"{BOT_LABEL if m.is_bot else m.sender}: {m.text}" for m in msgs)
