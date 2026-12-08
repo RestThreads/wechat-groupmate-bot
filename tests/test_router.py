@@ -128,3 +128,118 @@ def test_per_group_persona_is_used():
                                               "overrides": {"测试群": {"persona": "你是段子手"}}}})
     router.handle(make_group_event("@小助手 讲个笑话"))
     assert llm.calls[0][0]["content"].startswith("你是段子手")
+
+
+# ---- 主人指令与 DSH ----
+from wechat_groupmate_bot.core.dsh_worker import DshWorker  # noqa: E402
+from wechat_groupmate_bot.core.grants import GrantStore  # noqa: E402
+from wechat_groupmate_bot.core.llm import LLMReply, ToolCall  # noqa: E402
+
+
+class ToolLLM(FakeLLM):
+    def __init__(self, replies):
+        super().__init__()
+        self.replies, self.chats = list(replies), []
+
+    def chat(self, messages, tools=None, tool_choice=None):
+        self.chats.append({"tools": tools, "tool_choice": tool_choice})
+        return self.replies.pop(0)
+
+
+def owner_event(raw, **kw):
+    ev = make_group_event(raw, **kw)
+    return type(ev)(**{**ev.__dict__, "sender_id": "wxid_boss", "sender_name": "老板"})
+
+
+def build_dsh(replies=(), dsh_enabled=True, max_pending=3, ping=None):
+    cfg = Config.from_dict({
+        "dry_run": False, "aliases": ["小助手"], "segment_delay_sec": 0,
+        "groups": {"default_enabled": True}, "owners": ["wxid_boss"],
+        "dsh": {"enabled": dsh_enabled, "max_pending": max_pending, "ack_text": "收到，稍等"},
+    })
+    transport, mem, logs = FakeTransport(), MemoryStore(), []
+    llm = ToolLLM(replies)
+    box = Outbox(transport, lambda: cfg, logs.append, lambda s: None)
+    agent = Agent(llm, mem, logs.append)
+    grants = GrantStore()
+    worker = DshWorker(lambda c: None, agent, mem, box, lambda: cfg, logs.append)
+    router = Router(lambda: cfg, mem, agent, Throttle(Clock()), box, logs.append,
+                    grants=grants, dsh_worker=worker, dsh_ping=ping)
+    return router, box, transport, llm, grants, worker, mem
+
+
+def sent_texts(box, transport):
+    while box.run_once():
+        pass
+    return [text for _, text in transport.sent]
+
+
+def test_owner_grants_revokes_and_queries_status():
+    router, box, t, llm, grants, *_ = build_dsh(ping=lambda: (True, "DSH 插件在线（1.4.0）"))
+    assert router.handle(owner_event("@小助手 授权DSH")) == R.COMMAND
+    assert grants.is_granted("测试群@chatroom")
+    assert router.handle(owner_event("@小助手 授权 dsh")) == R.COMMAND          # 重复授权
+    assert router.handle(owner_event("@小助手 DSH状态")) == R.COMMAND
+    assert router.handle(owner_event("@小助手 取消授权DSH")) == R.COMMAND
+    assert not grants.is_granted("测试群@chatroom")
+    texts = sent_texts(box, t)
+    assert "已授权本群使用 DSH" in texts[0] and "任何人" in texts[0]
+    assert "已经授权过" in texts[1]
+    assert "已授权" in texts[2] and "在线" in texts[2]
+    assert "已收回" in texts[3]
+    assert llm.calls == [] and llm.chats == []                                  # 指令不经过模型
+
+
+def test_non_owner_cannot_grant():
+    router, box, t, _, grants, *_ = build_dsh()
+    assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
+    assert not grants.is_granted("测试群@chatroom")
+    assert sent_texts(box, t) == ["只有主人可以授权 DSH"]
+
+
+def test_owner_with_same_nickname_but_other_wxid_is_not_owner():
+    router, _, _, _, grants, *_ = build_dsh()
+    router.handle(make_group_event("@小助手 授权DSH", sender_name="老板"))
+    assert not grants.is_granted("测试群@chatroom")
+
+
+def test_ungranted_group_never_offers_tool():
+    router, _, _, llm, *_ = build_dsh()
+    assert router.handle(make_group_event("@小助手 查下天气")) == R.REPLIED
+    assert llm.chats == [] and len(llm.calls) == 1                              # 走的是普通对话
+
+
+def test_granted_group_queues_dsh_job_and_acks():
+    call = LLMReply("", (ToolCall("c1", "ask_dsh", '{"task": "查上海天气"}'),))
+    router, box, t, llm, grants, worker, mem = build_dsh(replies=[call])
+    grants.grant("测试群@chatroom", "测试群", "wxid_boss")
+    assert router.handle(make_group_event("@小助手 上海天气怎么样", sender_name="阿强")) == R.DSH_QUEUED
+    assert llm.chats[0]["tools"] and worker.pending() == 1
+    assert sent_texts(box, t) == ["收到，稍等"]
+    assert [m.sender for m in mem.recent("测试群@chatroom", 5)] == ["阿强"]        # 「收到」不进记忆
+
+
+def test_dsh_disabled_in_config_means_no_tool_even_if_granted():
+    router, _, _, llm, grants, *_ = build_dsh(dsh_enabled=False)
+    grants.grant("测试群@chatroom", "测试群", "wxid_boss")
+    router.handle(make_group_event("@小助手 查下天气"))
+    assert llm.chats == []
+
+
+def test_busy_when_queue_full():
+    call = lambda: LLMReply("", (ToolCall("c1", "ask_dsh", '{"task": "t"}'),))  # noqa: E731
+    router, box, t, _, grants, worker, _ = build_dsh(replies=[call(), call()], max_pending=1)
+    grants.grant("测试群@chatroom", "测试群", "wxid_boss")
+    router._throttle = Throttle(lambda: 0)    # 关掉间隔影响：同一时刻两次
+    cfg_free = router._get_cfg()
+    cfg_free.throttle.min_interval_sec = 0
+    assert router.handle(make_group_event("@小助手 一")) == R.DSH_QUEUED
+    assert router.handle(make_group_event("@小助手 二")) == R.DSH_BUSY
+    assert sent_texts(box, t)[-1].startswith("手上的活太多了")
+
+
+def test_non_owner_command_spam_is_throttled():
+    router, box, t, *_ = build_dsh()
+    for _ in range(3):
+        assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
+    assert sent_texts(box, t) == ["只有主人可以授权 DSH"]
