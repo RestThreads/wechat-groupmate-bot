@@ -15,6 +15,11 @@ from .llm import ChatClient, LLMError
 from .memory import MemoryStore, StoredMessage
 
 BOT_LABEL = "我"
+# 没有 DSH 工具时加进系统提示：否则被问天气、新闻，模型会编结果或让人「给个指令/入口」
+NO_TOOL_NOTE = (
+    "\n\n【能力说明】你现在不能联网，也查不了实时信息（天气、新闻、股价、网页内容等），不能操作电脑。"
+    "被问到这类问题时，直接说这次查不了，不要编造结果，也不要让对方提供指令、入口或调用方式。"
+)
 _SENT_SPLIT = re.compile(r"(?<=[。！？!?…])")
 _BOT_PREFIX = re.compile(rf"^\s*{BOT_LABEL}\s*[:：]\s*")
 
@@ -153,7 +158,7 @@ class Agent:
                 allow_dsh: bool = False) -> Reply:
         """allow_dsh=False 时与 reply() 完全相同；为 True 时给模型 ask_dsh 工具。"""
         if not allow_dsh:
-            return Reply(self.reply(ev, cfg, question, persona))
+            return Reply(self.reply(ev, cfg, question, persona + NO_TOOL_NOTE))
         history = self._memory.recent(ev.chat_id, cfg.context_messages)
         summary = self._memory.get_summary(ev.chat_id)
         messages = build_messages(persona, summary, history, ev.sender_name, question)

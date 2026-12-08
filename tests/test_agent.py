@@ -113,6 +113,14 @@ def test_respond_without_dsh_uses_plain_completion():
     r = agent.respond(make_group_event("@小助手 hi"), Config(), "hi", "p", allow_dsh=False)
     assert r.segments == ["普通回复"] and r.dsh is None
     assert llm.chats == [] and len(llm.completes) == 1
+    assert "不能联网" in llm.completes[0][0]["content"]          # 没工具时明确告诉模型，免得它编
+
+
+def test_plain_reply_has_no_internet_note_only_via_respond():
+    llm = ToolLLM()
+    agent, _, _ = make_agent(llm)
+    agent.reply(make_group_event("@小助手 hi"), Config(), "hi", "p")
+    assert "不能联网" not in llm.completes[0][0]["content"]
 
 
 def test_respond_with_dsh_offers_tool_and_returns_direct_answer():

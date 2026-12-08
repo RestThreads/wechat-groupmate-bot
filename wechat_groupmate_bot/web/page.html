@@ -20,8 +20,9 @@
   .grid { display:grid; grid-template-columns: 11rem 1fr; gap:.55rem 1rem; align-items:center; }
   .grid label { color:var(--muted); }
   .hint { color:var(--muted); font-size:12px; }
-  input[type=text], input[type=password], input[type=number], textarea { width:100%; padding:.4rem .55rem; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; font:inherit; }
+  input[type=text], input[type=password], input[type=number], textarea, select { width:100%; padding:.4rem .55rem; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; font:inherit; }
   textarea { min-height:4.5rem; resize:vertical; }
+  select { background:var(--card); }
   input[type=number] { max-width:9rem; }
   button { font:inherit; padding:.38rem .9rem; border-radius:6px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
   button.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
@@ -125,16 +126,23 @@
     <h2>DSH</h2>
     <div class="grid">
       <label for="dsh_enabled">启用 DSH</label>
-      <div class="row"><input type="checkbox" id="dsh_enabled"><span class="hint">DSH 能执行命令、读写文件；授权只能由主人在群里 @机器人 发「授权DSH」</span></div>
-      <label for="dsh_base_url">DSH 地址</label><input type="text" id="dsh_base_url">
-      <label for="dsh_token">接口令牌</label>
-      <div><input type="password" id="dsh_token" autocomplete="off"><div class="hint" id="dsh_token_hint"></div></div>
-      <label for="dsh_timeout">单任务最长等待（秒）</label><input type="number" id="dsh_timeout" min="1">
-      <label for="dsh_poll">轮询间隔（秒）</label><input type="number" id="dsh_poll" min="0.1" step="0.1">
+      <div class="row"><input type="checkbox" id="dsh_enabled"><span class="hint">调用本机 DSH 的 headless 模式（不需要插件）；授权只能由主人在群里 @机器人 发「授权DSH」</span></div>
+      <label for="dsh_command">dsh 路径</label>
+      <div><input type="text" id="dsh_command" placeholder="留空 = 自动找"><div class="hint" id="dsh_command_hint"></div></div>
+      <label for="dsh_mode">权限</label>
+      <div>
+        <select id="dsh_mode">
+          <option value="read-only">只读（推荐）：能联网搜索、看网页、读文件，不能改任何东西</option>
+          <option value="workspace-write">可写工作目录：还能在 data/dsh-work 里写文件</option>
+          <option value="danger-full-access">完全放开（危险）：能执行任何命令、改任何文件</option>
+        </select>
+        <div class="hint" id="dsh_mode_hint"></div>
+      </div>
+      <label for="dsh_timeout">单任务最长等待（秒）</label><input type="number" id="dsh_timeout" min="5">
       <label for="dsh_ack">交给 DSH 前先回</label><div><input type="text" id="dsh_ack"><div class="hint">留空 = 不回</div></div>
       <label for="dsh_pending">最多排队任务数</label><input type="number" id="dsh_pending" min="1">
       <span></span>
-      <div class="row"><button id="test_dsh">测试 DSH 连接</button><span id="test_dsh_out" class="hint">（测的是已保存的设置）</span></div>
+      <div class="row"><button id="test_dsh">测试 DSH</button><span id="test_dsh_out" class="hint">（测的是已保存的设置）</span></div>
     </div>
     <h3 style="font-size:14px;margin:1rem 0 .4rem">已授权的群 <span class="hint">（这里只能收回）</span></h3>
     <table><tbody id="grants"></tbody></table>
@@ -225,12 +233,14 @@ function fill(c) {
   $("t_cooldown").value = c.throttle.notice_cooldown_sec;
   for (const k of ["context_messages", "summary_trigger", "max_segment_chars", "max_segments", "segment_delay_sec"]) $(k).value = c[k];
   $("dsh_enabled").checked = c.dsh.enabled;
-  $("dsh_base_url").value = c.dsh.base_url;
-  $("dsh_token").value = "";
-  $("dsh_token").placeholder = c.dsh.token_set ? "已设置（留空 = 不修改）" : "未设置（不校验）";
-  $("dsh_token_hint").textContent = c.dsh.token_set ? "已保存的令牌不会显示；要换就填新的" : "";
+  $("dsh_command").value = c.dsh.command;
+  $("dsh_command_hint").textContent = c.dsh.command_found
+    ? "当前使用：" + c.dsh.command_found
+    : (c.dsh.command ? "找不到这个路径" : "没自动找到 dsh：在 DSH 里打开「安装命令行」，或在这里填 dsh 的完整路径");
+  $("dsh_command_hint").className = "hint" + (c.dsh.command_found ? "" : " bad");
+  $("dsh_mode").value = c.dsh.permission_mode;
+  modeHint();
   $("dsh_timeout").value = c.dsh.timeout_sec;
-  $("dsh_poll").value = c.dsh.poll_sec;
   $("dsh_ack").value = c.dsh.ack_text;
   $("dsh_pending").value = c.dsh.max_pending;
   const ro = c.readonly;
@@ -238,6 +248,13 @@ function fill(c) {
   dirty = false;
   $("save").disabled = true;
   if (!c.editable) say("当前运行方式不支持在页面上保存", "warn");
+}
+
+function modeHint() {
+  const m = $("dsh_mode").value, h = $("dsh_mode_hint");
+  h.textContent = m === "danger-full-access" ? "⚠ 群友的话会经模型转述交给 DSH 执行；完全放开后，有人诱导它删文件它也会照做"
+    : m === "workspace-write" ? "只能写 data/dsh-work 这个目录" : "";
+  h.className = "hint" + (m === "danger-full-access" ? " bad" : "");
 }
 
 function renderGroups() {
@@ -283,8 +300,8 @@ function collect() {
            timeout: num("llm_timeout"), retries: num("llm_retries"), api_key: $("llm_api_key").value.trim() },
     throttle: { min_interval_sec: num("t_interval"), max_per_hour: num("t_hour"),
                 notice: $("t_notice").value, notice_cooldown_sec: num("t_cooldown") },
-    dsh: { enabled: $("dsh_enabled").checked, base_url: $("dsh_base_url").value.trim(),
-           token: $("dsh_token").value.trim(), timeout_sec: num("dsh_timeout"), poll_sec: num("dsh_poll"),
+    dsh: { enabled: $("dsh_enabled").checked, command: $("dsh_command").value.trim(),
+           permission_mode: $("dsh_mode").value, timeout_sec: num("dsh_timeout"),
            ack_text: $("dsh_ack").value, max_pending: num("dsh_pending") },
   };
   return p;
@@ -299,6 +316,8 @@ async function save() {
     say("「" + (lab ? lab.textContent : empty.id) + "」没填或不是数字", "bad");
     empty.focus(); return;
   }
+  if (p.dsh.permission_mode === "danger-full-access" && current.dsh.permission_mode !== "danger-full-access"
+      && !confirm("确定把 DSH 权限设为「完全放开」？已授权群里的任何人 @ 机器人，都可能让 DSH 在这台电脑上执行任意命令、删改任意文件。")) return;
   if (p.dsh.enabled && !current.dsh.enabled && !confirm("确定启用 DSH？已授权的群里任何人 @ 机器人，都可能让 DSH 在这台电脑上执行操作。")) return;
   $("save").disabled = true; say("保存中…");
   try {
@@ -387,10 +406,11 @@ if (!TOKEN) {
   fatal("缺少访问令牌。请用机器人启动日志里那条带 #token= 的链接打开本页（令牌也保存在数据目录的 web_token 文件里）。");
 } else {
   $("app").hidden = false;
-  for (const e of document.querySelectorAll("main input, main textarea")) {
+  for (const e of document.querySelectorAll("main input, main textarea, main select")) {
     if (e.id === "g_new") continue;
-    e.addEventListener(e.type === "checkbox" ? "change" : "input", markDirty);
+    e.addEventListener(e.type === "checkbox" || e.tagName === "SELECT" ? "change" : "input", markDirty);
   }
+  $("dsh_mode").addEventListener("change", modeHint);
   $("save").onclick = save;
   $("reload").onclick = () => { if (!dirty || confirm("放弃所有未保存的修改？")) loadConfig(); };
   $("g_add").onclick = () => { addGroup($("g_new").value); $("g_new").value = ""; };

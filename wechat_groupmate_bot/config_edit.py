@@ -14,8 +14,10 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+from ruamel.yaml.tokens import CommentToken
 
 from .config import Config, ConfigError
+from .core.dsh import find_dsh
 
 # 页面可以改的字段（与 YAML 结构一致）。data_dir / web_host / web_port 改了要重启，只读。
 _TOP = {
@@ -27,10 +29,11 @@ _NESTED = {
     "groups": {"default_enabled", "overrides"},
     "llm": {"base_url", "api_key", "model", "timeout", "retries", "api_key_set"},
     "throttle": {"min_interval_sec", "max_per_hour", "notice", "notice_cooldown_sec"},
-    "dsh": {"enabled", "base_url", "token", "timeout_sec", "poll_sec", "ack_text", "max_pending", "token_set"},
+    "dsh": {"enabled", "command", "permission_mode", "timeout_sec", "ack_text", "max_pending", "command_found"},
 }
-_SECRETS = {("llm", "api_key"), ("dsh", "token")}
-_MARKERS = {("llm", "api_key_set"), ("dsh", "token_set")}      # 只给页面看，回传时忽略
+_SECRETS = {("llm", "api_key")}
+_MARKERS = {("llm", "api_key_set"), ("dsh", "command_found")}      # 只给页面看，回传时忽略
+_OBSOLETE = {"dsh": ("base_url", "token", "poll_sec")}            # 旧版走插件时的配置项，保存时顺手清掉
 
 
 def editable_view(cfg: Config) -> dict[str, Any]:
@@ -70,13 +73,12 @@ def editable_view(cfg: Config) -> dict[str, Any]:
         },
         "dsh": {
             "enabled": cfg.dsh.enabled,
-            "base_url": cfg.dsh.base_url,
+            "command": cfg.dsh.command,
+            "command_found": find_dsh(cfg.dsh.command) or "",
+            "permission_mode": cfg.dsh.permission_mode,
             "timeout_sec": cfg.dsh.timeout_sec,
-            "poll_sec": cfg.dsh.poll_sec,
             "ack_text": cfg.dsh.ack_text,
             "max_pending": cfg.dsh.max_pending,
-            "token": "",
-            "token_set": bool(cfg.dsh.token),
         },
         "readonly": {"data_dir": cfg.data_dir, "web_host": cfg.web_host, "web_port": cfg.web_port},
     }
@@ -100,6 +102,21 @@ def _like(old: Any, new: Any) -> Any:
     if isinstance(new, str) and isinstance(old, DoubleQuotedScalarString):
         return DoubleQuotedScalarString(new)
     return new
+
+
+def _set_new(node: CommentedMap, key: str, value: Any) -> None:
+    """往已有映射末尾加新键：沿用同级字符串的引号风格；原来末尾的空行挪到新键后面，不和下一段挤在一起。"""
+    if isinstance(value, str) and any(isinstance(v, DoubleQuotedScalarString) for v in node.values()):
+        value = DoubleQuotedScalarString(value)
+    last = list(node)[-1] if len(node) else None
+    tok = node.ca.items.get(last, [None] * 4)[2] if last is not None else None
+    blank = ""
+    if isinstance(tok, CommentToken) and tok.value.endswith("\n\n"):
+        body = tok.value.rstrip("\n") + "\n"
+        blank, tok.value = tok.value[len(body):], body
+    node[key] = value
+    if blank:
+        node.ca.items[key] = [None, None, CommentToken("\n" + blank, tok.start_mark, None), None]
 
 
 def _merge_overrides(node: CommentedMap, value: Any) -> None:
@@ -146,6 +163,8 @@ def _merge(doc: CommentedMap, patch: dict[str, Any]) -> None:
         if not isinstance(node, dict):
             node = CommentedMap()
             doc[key] = node
+        for old in _OBSOLETE.get(key, ()):
+            node.pop(old, None)
         for sub, sub_value in value.items():
             if sub not in _NESTED[key] and sub != "api_key_from_env":
                 raise ConfigError(f"不能在页面上修改 {key}.{sub}")
@@ -157,8 +176,10 @@ def _merge(doc: CommentedMap, patch: dict[str, Any]) -> None:
                 raise ConfigError(f"{key}.{sub} 不能为空")
             if (key, sub) == ("groups", "overrides"):
                 _merge_overrides(node, sub_value)
-            else:
+            elif sub in node or not isinstance(node, CommentedMap):
                 node[sub] = _like(node.get(sub), sub_value)
+            else:
+                _set_new(node, sub, _like(None, sub_value))
 
 
 def apply_patch(path: str | Path, patch: dict[str, Any]) -> Config:

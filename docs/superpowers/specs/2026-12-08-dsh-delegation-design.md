@@ -1,5 +1,12 @@
 # 借用 DSH 能力（主人授权的群可调用）设计
 
+> **2026-12-08 更新：对接方式已改为直接调用 `dsh --profile headless`，不再经过 dsh-wechat-bridge 插件。**
+> 原因：插件接口要求在 DSH 里绑定「默认会话」，而且所有任务挤在同一间会话里，超时后结果可能错位。
+> 现在每个任务起一个独立的 `dsh --profile headless --permission-mode <权限> --approval-policy never -` 进程：
+> 任务从标准输入传入，标准输出即结果；工作目录是 `data/dsh-work`；权限默认 `read-only`（能联网搜索、看网页，不能改东西）；
+> 超时连进程树一起结束。配置项 `dsh.base_url / token / poll_sec` 换成 `dsh.command / permission_mode`。
+> 授权、指令、模型何时调用、结果整理这些部分不变。下文中关于插件接口、`drain()` 防错位的内容已过时。
+
 日期：2026-12-08
 状态：已与用户逐段确认
 

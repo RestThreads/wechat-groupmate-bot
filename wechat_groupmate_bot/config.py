@@ -15,6 +15,9 @@ DEFAULT_PERSONA = (
 )
 
 
+_PERMISSION_MODES = ("read-only", "workspace-write", "danger-full-access")
+
+
 class ConfigError(ValueError):
     """配置内容不合法。"""
 
@@ -71,13 +74,12 @@ class ThrottleConfig:
 
 @dataclass
 class DshConfig:
-    """借用本机 DSH（经 dsh-wechat-bridge 插件接口）。只有主人授权过的群能用。"""
+    """借用本机 DSH（直接调用 `dsh --profile headless`，不需要插件）。只有主人授权过的群能用。"""
 
     enabled: bool = False
-    base_url: str = "http://127.0.0.1:3080"
-    token: str = ""
+    command: str = ""                    # dsh 的路径；留空 = 自动找
+    permission_mode: str = "read-only"   # read-only / workspace-write / danger-full-access
     timeout_sec: float = 300.0
-    poll_sec: float = 2.0
     ack_text: str = "收到，我查一下，稍等～"
     max_pending: int = 3
 
@@ -166,12 +168,14 @@ class Config:
         )
         dsh_d = _section(d, "dsh")
         db = DshConfig()
+        mode = str(dsh_d.get("permission_mode") or db.permission_mode).strip()
+        if mode not in _PERMISSION_MODES:
+            raise ConfigError(f"dsh.permission_mode 只能是 {' / '.join(_PERMISSION_MODES)}")
         dsh = DshConfig(
             enabled=bool(dsh_d.get("enabled", False)),
-            base_url=str(dsh_d.get("base_url") or db.base_url).rstrip("/"),
-            token=str(dsh_d.get("token") or ""),
+            command=str(dsh_d.get("command") or "").strip(),
+            permission_mode=mode,
             timeout_sec=max(5.0, _as_float(dsh_d.get("timeout_sec"), "dsh.timeout_sec", db.timeout_sec)),
-            poll_sec=max(0.1, _as_float(dsh_d.get("poll_sec"), "dsh.poll_sec", db.poll_sec)),
             ack_text=str(dsh_d["ack_text"]) if "ack_text" in dsh_d and dsh_d["ack_text"] is not None else db.ack_text,
             max_pending=max(1, _as_int(dsh_d.get("max_pending"), "dsh.max_pending", db.max_pending)),
         )

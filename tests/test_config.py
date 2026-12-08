@@ -119,21 +119,27 @@ def test_dsh_defaults_are_off():
     c = Config.from_dict({})
     assert c.owners == []
     assert c.dsh.enabled is False
-    assert c.dsh.base_url == "http://127.0.0.1:3080"
-    assert c.dsh.timeout_sec == 300 and c.dsh.poll_sec == 2 and c.dsh.max_pending == 3
+    assert c.dsh.command == "" and c.dsh.permission_mode == "read-only"
+    assert c.dsh.timeout_sec == 300 and c.dsh.max_pending == 3
     assert c.dsh.ack_text
 
 
 def test_dsh_section_parsed():
     c = Config.from_dict({
         "owners": ["wxid_boss"],
-        "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9000/", "token": "t",
-                "timeout_sec": 60, "poll_sec": 0.5, "ack_text": "", "max_pending": 1},
+        "dsh": {"enabled": True, "command": " D:/DSH/dsh.cmd ", "permission_mode": "workspace-write",
+                "timeout_sec": 60, "ack_text": "", "max_pending": 1},
     })
     assert c.dsh.enabled is True
-    assert c.dsh.base_url == "http://127.0.0.1:9000"     # 去掉末尾斜杠
-    assert c.dsh.token == "t" and c.dsh.timeout_sec == 60 and c.dsh.poll_sec == 0.5
-    assert c.dsh.ack_text == "" and c.dsh.max_pending == 1
+    assert c.dsh.command == "D:/DSH/dsh.cmd" and c.dsh.permission_mode == "workspace-write"
+    assert c.dsh.timeout_sec == 60 and c.dsh.ack_text == "" and c.dsh.max_pending == 1
+
+
+def test_dsh_old_plugin_keys_ignored_and_bad_mode_rejected():
+    c = Config.from_dict({"dsh": {"base_url": "http://127.0.0.1:3080", "token": "t", "poll_sec": 2}})
+    assert c.dsh.permission_mode == "read-only"          # 旧插件的配置项留在文件里也不报错
+    with pytest.raises(ConfigError):
+        Config.from_dict({"dsh": {"permission_mode": "root"}})
 
 
 def test_is_owner_only_matches_wxid():

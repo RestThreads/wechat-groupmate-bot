@@ -27,7 +27,6 @@ groups:
       enabled: true   # 这个群开着
 dsh:
   enabled: false
-  token: "dsh-secret"
 """
 
 
@@ -101,8 +100,8 @@ def test_config_view_masks_secrets(live):
     c, *_ = live
     r = c.get("/api/config", headers=H)
     body = r.json()
-    assert "sk-secret" not in r.text and "dsh-secret" not in r.text
-    assert body["llm"]["api_key_set"] is True and body["dsh"]["token_set"] is True
+    assert "sk-secret" not in r.text
+    assert body["llm"]["api_key_set"] is True and body["dsh"]["permission_mode"] == "read-only"
     assert body["editable"] is True
 
 

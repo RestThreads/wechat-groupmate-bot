@@ -86,34 +86,36 @@ def test_run_once_on_empty_queue():
     assert worker.run_once() is False
 
 
-class LateClient(FakeClient):
-    def __init__(self, results):
-        super().__init__(None)
-        self.results, self.drains = list(results), []
-
-    def ask(self, task, sender_name, sender_id, group_name):
-        self.asked.append(task)
-        return self.results.pop(0)
-
-    def drain(self, tags, wait_sec):
-        self.drains.append(set(tags))
-        return set()
-
-
-def test_worker_drains_late_result_before_next_job():
+def test_timeout_then_next_job_runs_normally():
     cfg = Config.from_dict({"dry_run": False, "segment_delay_sec": 0})
     mem, transport, logs = MemoryStore(), FakeTransport(), []
     box = Outbox(transport, lambda: cfg, logs.append, lambda s: None)
-    client = LateClient([DshResult(False, error="超时", timed_out=True, tag="wgb-1"),
-                         DshResult(True, text="ok", tag="wgb-2")])
+    results = [DshResult(False, error="超时", timed_out=True), DshResult(True, text="ok")]
+
+    class Seq(FakeClient):
+        def ask(self, task, sender_name, sender_id, group_name):
+            self.asked.append(task)
+            return results.pop(0)
+
+    client = Seq(None)
     worker = DshWorker(lambda c: client, Agent(FakeLLM(), mem, logs.append), mem, box, lambda: cfg, logs.append)
     worker.submit(job("一"))
-    worker.run_once()
-    assert client.drains == []
     worker.submit(job("二"))
     worker.run_once()
-    assert client.drains == [{"wgb-1"}]           # 先等上一个超时任务的迟到结果
-    worker.submit(job("三"))
-    client.results.append(DshResult(True, text="ok", tag="wgb-3"))
     worker.run_once()
-    assert client.drains == [{"wgb-1"}]           # 已经清掉，不再等
+    box.run_once()
+    box.run_once()
+    texts = [t for _, t in transport.sent]
+    assert texts[0] == TIMEOUT_TEXT and texts[1].startswith("整理后") and len(client.asked) == 2
+
+
+def test_default_factory_builds_headless_from_config(tmp_path):
+    from wechat_groupmate_bot.core.dsh import DshHeadless
+    from wechat_groupmate_bot.core.dsh_worker import default_client_factory
+
+    cfg = Config.from_dict({"data_dir": str(tmp_path), "llm": {"api_key": "sk-x"},
+                            "dsh": {"command": "C:/dsh.cmd", "permission_mode": "workspace-write", "timeout_sec": 60}})
+    c = default_client_factory(lambda m: None)(cfg)
+    assert isinstance(c, DshHeadless)
+    assert (c._command, c._mode, c._timeout, c._fallback_key) == ("C:/dsh.cmd", "workspace-write", 60, "sk-x")
+    assert c._workdir == tmp_path / "dsh-work"

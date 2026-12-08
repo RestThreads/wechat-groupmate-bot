@@ -165,6 +165,7 @@ def build_dsh(replies=(), dsh_enabled=True, max_pending=3, ping=None):
     worker = DshWorker(lambda c: None, agent, mem, box, lambda: cfg, logs.append)
     router = Router(lambda: cfg, mem, agent, Throttle(Clock()), box, logs.append,
                     grants=grants, dsh_worker=worker, dsh_ping=ping)
+    router.logs = logs
     return router, box, transport, llm, grants, worker, mem
 
 
@@ -243,3 +244,28 @@ def test_non_owner_command_spam_is_throttled():
     for _ in range(3):
         assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
     assert sent_texts(box, t) == ["只有主人可以授权 DSH"]
+
+
+def test_mention_logs_sender_wxid():
+    router, *_, logs = build()
+    router.handle(make_group_event("@小助手 你好", sender_name="阿强"))
+    assert any("阿强" in l and "wxid_" in l for l in logs), logs
+
+
+def test_throttled_non_owner_command_is_logged():
+    router, *_ = build_dsh()
+    for _ in range(2):
+        router.handle(make_group_event("@小助手 授权DSH"))
+    assert any("节流" in l and "指令" in l for l in router.logs), router.logs
+
+
+def test_ungranted_group_logs_why_no_dsh():
+    router, *_ = build_dsh()
+    router.handle(make_group_event("@小助手 查下天气"))
+    assert any("未授权" in l for l in router.logs), router.logs
+
+
+def test_dsh_disabled_does_not_spam_reason_log():
+    router, *_ = build_dsh(dsh_enabled=False)
+    router.handle(make_group_event("@小助手 查下天气"))
+    assert not any("未授权" in l for l in router.logs)

@@ -96,11 +96,14 @@ class Router:
     def _respond(self, ev: Event, cfg: Config) -> tuple[str, list[str], str | None]:
         """返回 (结果, 要发且要记进记忆的回复, 只发不记的提示)。"""
         question = strip_bot_mentions(ev.text, cfg.aliases)
+        # 带上 wxid：主人要填 owners 时，@ 一下机器人就能在日志里看到自己的 wxid
+        self._log(f"[{ev.chat_name}] {ev.sender_name}（{ev.sender_id or '读不到 wxid'}）@了我：{question[:40]}")
         cmd = parse_command(question)
         if cmd is not None:                          # 主人指令：不经模型；主人不受节流
             if not cfg.is_owner(ev.sender_id):
                 # 非主人的拒绝也要节流，免得有人刷「授权DSH」逼机器人高频发消息
                 if self._throttle.check(ev.chat_id, cfg.throttle) is not None:
+                    self._log(f"[{ev.chat_name}] 非主人（{ev.sender_name}/{ev.sender_id}）的 DSH 指令触发节流，已忽略")
                     return COMMAND, [], None
                 self._throttle.record(ev.chat_id)
             return COMMAND, [], self._command(ev, cfg, cmd)
@@ -124,12 +127,12 @@ class Router:
         return REPLIED, reply.segments, None
 
     def _dsh_allowed(self, ev: Event, cfg: Config) -> bool:
-        return (
-            cfg.dsh.enabled
-            and self._grants is not None
-            and self._dsh_worker is not None
-            and self._grants.is_granted(ev.chat_id)
-        )
+        if not cfg.dsh.enabled or self._grants is None or self._dsh_worker is None:
+            return False                             # 功能没开：不写日志，免得每条都刷
+        if not self._grants.is_granted(ev.chat_id):
+            self._log(f"[{ev.chat_name}] 本群未授权 DSH，这次不能联网查询（主人 @ 机器人发「授权DSH」开启）")
+            return False
+        return True
 
     def _command(self, ev: Event, cfg: Config, cmd: str) -> str:
         if not cfg.is_owner(ev.sender_id):

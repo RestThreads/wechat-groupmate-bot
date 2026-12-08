@@ -1,4 +1,7 @@
-"""后台执行 DSH 任务：串行、一次一个；收消息的线程只管把任务放进来，不等结果。"""
+"""后台执行 DSH 任务：串行、一次一个；收消息的线程只管把任务放进来，不等结果。
+
+每个任务起一个独立的 dsh 进程，超时就连进程一起结束，不存在「迟到的结果串到下一个任务」的问题。
+"""
 from __future__ import annotations
 
 import queue
@@ -9,7 +12,9 @@ from typing import Callable, Protocol
 
 from ..config import Config
 from .agent import BOT_LABEL, Agent, PendingDsh
-from .dsh import DshClient, DshResult
+from pathlib import Path
+
+from .dsh import DshHeadless, DshResult
 from .memory import MemoryStore
 from .outbox import Outbox, OutItem
 
@@ -20,14 +25,15 @@ TIMEOUT_TEXT = "DSH 查太久了，这次先算了"
 class DshAsker(Protocol):
     def ask(self, task: str, sender_name: str, sender_id: str, group_name: str) -> DshResult: ...
 
-    def drain(self, tags: set[str], wait_sec: float) -> set[str]: ...
 
-
-def default_client_factory(log: Callable[[str], None]) -> Callable[[Config], DshClient]:
-    """每个任务按当前配置新建客户端，地址/令牌改了热重载就能生效。"""
-    def make(cfg: Config) -> DshClient:
+def default_client_factory(log: Callable[[str], None]) -> Callable[[Config], DshHeadless]:
+    """每个任务按当前配置新建客户端，设置页改了立即生效。"""
+    def make(cfg: Config) -> DshHeadless:
         d = cfg.dsh
-        return DshClient(d.base_url, d.token, d.timeout_sec, d.poll_sec, log)
+        return DshHeadless(
+            command=d.command, permission_mode=d.permission_mode, timeout_sec=d.timeout_sec,
+            workdir=Path(cfg.data_dir) / "dsh-work", fallback_api_key=cfg.llm.resolve_api_key(), log=log,
+        )
     return make
 
 
@@ -62,7 +68,6 @@ class DshWorker:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._late: set[str] = set()     # 超时了、DSH 可能还在跑的任务
 
     def submit(self, job: DshJob) -> bool:
         """排队的任务（不含正在跑的）达到 max_pending 就拒收。"""
@@ -85,15 +90,7 @@ class DshWorker:
         client = None
         try:
             client = self._factory(cfg)
-            if self._late:
-                self._log(f"上个 DSH 任务超时，先等它的迟到结果（最多 {int(cfg.dsh.timeout_sec)} 秒）")
-                self._late = client.drain(self._late, cfg.dsh.timeout_sec)
-                if self._late:
-                    self._log("⚠ 上个超时任务的结果还没回来，继续发新任务；这次的结果可能错位")
-                    self._late = set()
             result = client.ask(job.pending.task, job.sender_name, job.sender_id, job.chat_name)
-            if result.timed_out and result.tag:
-                self._late.add(result.tag)
         except Exception as e:  # noqa: BLE001  任何异常都要给群里一个交代
             result = DshResult(False, error=repr(e))
         finally:

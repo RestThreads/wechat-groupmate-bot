@@ -48,14 +48,14 @@ segment_delay_sec: 1.5    # 多条之间的间隔
 owners: []
 
 # 借用本机 DSH 的能力：主人在群里 @机器人 发「授权DSH」后，本群所有人 @ 机器人时，
-# 模型可以把需要上网/用工具的任务交给 DSH。DSH 能执行命令、读写文件，只授权可信的群。
-# 收回：「取消授权DSH」；查看：「DSH状态」。插件设置见 README。
+# 模型可以把需要上网查的任务交给 DSH。直接调用 DSH 自带的 `dsh --profile headless`，不需要装插件。
+# 收回：「取消授权DSH」；查看：「DSH状态」。详见 README。
 dsh:
   enabled: false
-  base_url: "http://127.0.0.1:3080"   # DSH 的本机地址（以你 DSH 实际地址为准）
-  token: ""                           # 对应插件设置里的「接口令牌」；留空 = 不校验
-  timeout_sec: 300                    # 单个任务最长等待秒数
-  poll_sec: 2
+  command: ""                         # dsh 的完整路径；留空 = 自动找（PATH 和常见安装位置）
+  permission_mode: "read-only"        # read-only：能联网搜索、看网页、读文件，不能改任何东西（推荐）
+                                      # workspace-write：还能写 data/dsh-work；danger-full-access：完全放开（危险）
+  timeout_sec: 300                    # 单个任务最长等待秒数，超时会结束 DSH 进程
   ack_text: "收到，我查一下，稍等～"     # 交给 DSH 前先回的一句；留空 = 不回
   max_pending: 3                      # 最多排队几个任务，超出直接回「太忙」
 
