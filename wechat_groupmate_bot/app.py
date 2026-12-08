@@ -14,7 +14,7 @@ from .config import Config
 from .core.agent import Agent
 from .core.dsh_worker import DshAsker, DshWorker, default_client_factory
 from .core.grants import GrantStore
-from .core.llm import ChatClient, DeepSeekClient
+from .core.llm import ChatClient, ReloadingClient, deepseek_from_config
 from .core.memory import MemoryStore
 from .core.outbox import Outbox
 from .core.router import Router
@@ -67,13 +67,7 @@ def build_bot(
     data_dir.mkdir(parents=True, exist_ok=True)
     memory = MemoryStore(str(data_dir / "memory.db"))
     if llm is None:
-        llm = DeepSeekClient(
-            base_url=cfg.llm.base_url,
-            api_key=cfg.llm.resolve_api_key(),
-            model=cfg.llm.model,
-            timeout=cfg.llm.timeout,
-            retries=cfg.llm.retries,
-        )
+        llm = ReloadingClient(lambda: store.get().llm, deepseek_from_config)
     grants = GrantStore(str(data_dir / "memory.db"))
     outbox = Outbox(transport, store.get, state.log)
     agent = Agent(llm, memory, state.log)

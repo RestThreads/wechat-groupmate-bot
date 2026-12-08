@@ -1,9 +1,12 @@
 """DeepSeek（OpenAI 兼容）对话客户端：带重试，失败抛 LLMError；支持工具调用。"""
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
+
+from ..config import LLMConfig
 
 
 class LLMError(RuntimeError):
@@ -99,3 +102,39 @@ class DeepSeekClient:
             for c in (getattr(msg, "tool_calls", None) or [])
         )
         return LLMReply(text=(msg.content or "").strip(), tool_calls=calls)
+
+
+class ReloadingClient:
+    """配置里的模型设置（地址、key、模型名…）改了就重建底层客户端，保存配置后不用重启。"""
+
+    def __init__(self, get_llm_cfg: Callable[[], LLMConfig],
+                 factory: Callable[[LLMConfig], ChatClient]) -> None:
+        self._get = get_llm_cfg
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._key: tuple | None = None
+        self._client: ChatClient | None = None
+
+    def _current(self) -> ChatClient:
+        c = self._get()
+        key = (c.base_url, c.resolve_api_key(), c.model, c.timeout, c.retries)
+        with self._lock:
+            if key != self._key or self._client is None:
+                self._client = self._factory(c)
+                self._key = key
+            return self._client
+
+    def complete(self, messages: list[dict[str, Any]]) -> str:
+        return self._current().complete(messages)
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
+    ) -> LLMReply:
+        return self._current().chat(messages, tools=tools, tool_choice=tool_choice)
+
+
+def deepseek_from_config(c: LLMConfig) -> DeepSeekClient:
+    return DeepSeekClient(c.base_url, c.resolve_api_key(), c.model, timeout=c.timeout, retries=c.retries)

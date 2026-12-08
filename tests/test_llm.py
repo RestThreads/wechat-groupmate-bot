@@ -94,3 +94,35 @@ def test_chat_without_tool_calls_and_retry():
     assert r.text == "你好" and r.tool_calls == ()
     assert r.assistant_message() == {"role": "assistant", "content": "你好"}
     assert "tools" not in fake.calls[1]
+
+
+# ---- 配置改了自动换客户端 ----
+from wechat_groupmate_bot.config import LLMConfig  # noqa: E402
+from wechat_groupmate_bot.core.llm import LLMReply, ReloadingClient  # noqa: E402
+
+
+class Echo:
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def complete(self, messages):
+        return f"{self.cfg.model}:{self.cfg.api_key}"
+
+    def chat(self, messages, tools=None, tool_choice=None):
+        return LLMReply(self.complete(messages))
+
+
+def test_reloading_client_rebuilds_only_when_llm_config_changes():
+    current = [LLMConfig(api_key="k1", model="m1")]
+    built = []
+
+    def factory(c):
+        built.append(c)
+        return Echo(c)
+
+    client = ReloadingClient(lambda: current[0], factory)
+    assert client.complete([]) == "m1:k1"
+    assert client.chat([]).text == "m1:k1"
+    assert len(built) == 1                                  # 没变就不重建
+    current[0] = LLMConfig(api_key="k2", model="m2")
+    assert client.complete([]) == "m2:k2" and len(built) == 2
