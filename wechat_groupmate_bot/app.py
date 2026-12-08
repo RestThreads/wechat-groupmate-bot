@@ -20,8 +20,8 @@ from .core.outbox import Outbox
 from .core.router import Router
 from .core.throttle import Throttle
 from .runtime import RuntimeState
-from .web.server import create_app
-from .wechat.transport import ChatTransport
+from .web.server import create_app, load_or_create_token
+from .wechat.transport import ChatTransport, Event
 
 
 @dataclass
@@ -35,11 +35,18 @@ class Bot:
     grants: GrantStore
     dsh_worker: DshWorker
     dsh_ping: Callable[[], tuple[bool, str]]
+    llm_ping: Callable[[], tuple[bool, str]]
+    config_path: Path
+
+    def on_event(self, ev: Event) -> str:
+        if ev.is_group and not ev.is_self:
+            self.state.seen_chat(ev.chat_id, ev.chat_name)   # 设置页「最近出现的群」用
+        return self.router.handle(ev)
 
     def start(self) -> None:
         self.outbox.start()
         self.dsh_worker.start()
-        self.transport.start(self.router.handle)
+        self.transport.start(self.on_event)
         cfg = self.store.get()
         self.state.log("机器人已启动" + ("（试运行：不会真的发消息）" if cfg.dry_run else ""))
         if cfg.dsh.enabled:
@@ -84,19 +91,34 @@ def build_bot(
             if callable(close):
                 close()
 
+    def llm_ping() -> tuple[bool, str]:
+        try:
+            text = llm.complete([{"role": "user", "content": "连通性测试，请只回复：在的"}])
+        except Exception as e:  # noqa: BLE001
+            return False, f"模型调用失败：{e}"
+        return True, f"模型已回复：{text[:60]}"
+
     router = Router(store.get, memory, agent, Throttle(), outbox, state.log, state.count,
                     grants=grants, dsh_worker=worker, dsh_ping=dsh_ping)
-    return Bot(store, state, memory, outbox, router, transport, grants, worker, dsh_ping)
+    return Bot(store, state, memory, outbox, router, transport, grants, worker, dsh_ping,
+               llm_ping, Path(config_path))
 
 
 def _serve_web(bot: Bot) -> None:
     import uvicorn
 
     cfg = bot.store.get()
-    app = create_app(bot.state, bot.store.get, bot.transport, bot.outbox, bot.grants)
+    token = load_or_create_token(cfg.data_dir)
+    app = create_app(
+        bot.state, bot.store.get, bot.transport, bot.outbox, bot.grants,
+        token=token, config_path=bot.config_path,
+        reload_cfg=lambda: bot.store.reload_if_changed(force=True),
+        test_llm=bot.llm_ping, test_dsh=bot.dsh_ping,
+    )
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.web_host, port=cfg.web_port, log_level="warning"))
     threading.Thread(target=server.run, name="web", daemon=True).start()
-    bot.state.log(f"状态页：http://{cfg.web_host}:{cfg.web_port}/")
+    host = "127.0.0.1" if cfg.web_host in ("0.0.0.0", "::") else cfg.web_host
+    bot.state.log(f"设置页（用这个带令牌的链接打开）：http://{host}:{cfg.web_port}/#token={token}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -104,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default="config.yaml", help="配置文件路径（默认 ./config.yaml）")
     ap.add_argument("--fake", action="store_true",
                     help="不连微信：从终端输入 `群名|发言人|内容` 模拟群消息（Mac/Linux 联调用）")
-    ap.add_argument("--no-web", action="store_true", help="不启动状态页")
+    ap.add_argument("--no-web", action="store_true", help="不启动设置页")
     args = ap.parse_args(argv)
 
     if not Path(args.config).exists():

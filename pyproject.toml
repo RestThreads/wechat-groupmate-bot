@@ -32,5 +32,8 @@ wechat-groupmate-bot = "wechat_groupmate_bot.app:main"
 [tool.setuptools.packages.find]
 include = ["wechat_groupmate_bot*"]
 
+[tool.setuptools.package-data]
+wechat_groupmate_bot = ["web/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

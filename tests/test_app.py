@@ -34,6 +34,9 @@ def test_end_to_end_with_fake_transport(tmp_path, monkeypatch):
         assert t.sent == [("测试群", "在的")]
         assert bot.state.snapshot()["counters"] == {"replied": 1, "group_disabled": 1, "recorded": 1}
         assert (tmp_path / "data" / "memory.db").exists()
+        recent = {c["chat_name"]: c["count"] for c in bot.state.snapshot()["recent_chats"]}
+        assert recent == {"测试群": 2, "没启用的群": 1}   # 没启用的群也要出现，方便一键加
+        assert bot.llm_ping() == (True, "模型已回复：在的")
     finally:
         bot.stop()
 

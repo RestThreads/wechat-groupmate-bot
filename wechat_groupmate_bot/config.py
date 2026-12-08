@@ -244,13 +244,14 @@ class ConfigStore:
             self.reload_if_changed()
         return self._config
 
-    def reload_if_changed(self) -> bool:
+    def reload_if_changed(self, force: bool = False) -> bool:
+        """文件改过就重载；force=True 不看修改时间直接重载（配置页保存后用）。"""
         try:
             mtime = self._path.stat().st_mtime_ns
         except OSError as e:
             self._log(f"配置文件读不到，继续用旧配置：{e}")
             return False
-        if mtime == self._mtime:
+        if mtime == self._mtime and not force:
             return False
         self._mtime = mtime
         try:
