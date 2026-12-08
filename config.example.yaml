@@ -1,0 +1,46 @@
+# 复制成 config.yaml 再改。改完保存，约 5 秒内自动热重载，不用重启。
+
+# true = 试运行：只在日志里记「本该发什么」，不真发。确认回复合适后再改成 false。
+dry_run: true
+
+# 机器人在群里的称呼；有人 @ 这些名字才会回复（主人也一样，必须 @）。
+# 要与机器人所用微信号在群里的昵称一致。
+aliases: ["小助手"]
+# true = 必须带 @（如「@小助手」）；false = 正文里出现名字就算（容易误触发）
+require_at: true
+
+# 完全忽略的会话 / 发言人（群名、wxid 都行），如微信运动
+blocklist: ["微信运动"]
+
+# 默认人设；群里可单独覆盖
+persona: "你是微信群里的一个群友，名字叫小助手。说话自然、简短、有点幽默，像真人一样聊天，不要自称 AI，不要使用 Markdown。"
+
+llm:
+  base_url: "https://api.deepseek.com"
+  api_key: ""            # 留空则读环境变量 DEEPSEEK_API_KEY
+  model: "deepseek-chat"
+  timeout: 60
+  retries: 2
+
+groups:
+  default_enabled: false  # 没列出的群一律不响应
+  overrides:
+    "我的测试群":
+      enabled: true
+      # persona: "你是这个群的段子手"
+
+throttle:
+  min_interval_sec: 30    # 同一个群两次回复的最小间隔
+  max_per_hour: 6         # 同一个群每小时最多回复几次
+  notice: "我歇一会儿，稍后再 @ 我～"   # 被拦时的提示；留空 = 不提示
+  notice_cooldown_sec: 300
+
+context_messages: 20      # 给模型看的最近群聊条数
+summary_trigger: 40       # 窗口外攒够这么多条就压成摘要
+max_segment_chars: 200    # 单条消息最长字数
+max_segments: 4           # 一次回复最多拆几条
+segment_delay_sec: 1.5    # 多条之间的间隔
+
+data_dir: "data"
+web_host: "127.0.0.1"
+web_port: 8765
