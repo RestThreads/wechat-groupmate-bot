@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS summaries (
     summary TEXT    NOT NULL,
     upto_id INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cutoffs (
+    chat_id  TEXT PRIMARY KEY,
+    after_id INTEGER NOT NULL
+);
 """
 
 
@@ -64,15 +68,35 @@ class MemoryStore:
             self._conn.commit()
             return int(cur.lastrowid)
 
+    def _cutoff(self, chat_id: str) -> int:
+        """清空过记忆的群：只看这个 id 之后的消息。调用方要持有锁。"""
+        r = self._conn.execute("SELECT after_id FROM cutoffs WHERE chat_id=?", (chat_id,)).fetchone()
+        return r[0] if r else 0
+
+    def clear(self, chat_id: str) -> None:
+        """清空本群的上下文记忆：删掉摘要，之前的消息不再交给模型。
+
+        消息行本身不删（日记功能以后还要用），只记下「从哪条之后算起」。
+        """
+        with self._lock:
+            r = self._conn.execute("SELECT MAX(id) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()
+            self._conn.execute(
+                "INSERT INTO cutoffs (chat_id, after_id) VALUES (?,?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET after_id=excluded.after_id",
+                (chat_id, r[0] or 0),
+            )
+            self._conn.execute("DELETE FROM summaries WHERE chat_id=?", (chat_id,))
+            self._conn.commit()
+
     def recent(self, chat_id: str, limit: int) -> list[StoredMessage]:
-        """最近 limit 条，按时间从旧到新。"""
+        """最近 limit 条（清空记忆之后的），按时间从旧到新。"""
         if limit <= 0:
             return []
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, chat_id, sender, text, ts, is_bot FROM messages "
-                "WHERE chat_id=? ORDER BY id DESC LIMIT ?",
-                (chat_id, limit),
+                "WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT ?",
+                (chat_id, self._cutoff(chat_id), limit),
             ).fetchall()
         return [self._row(r) for r in reversed(rows)]
 
@@ -102,6 +126,7 @@ class MemoryStore:
                 "SELECT summary, upto_id FROM summaries WHERE chat_id=?", (chat_id,)
             ).fetchone()
             old_summary, upto = (s[0], s[1]) if s else ("", 0)
+            upto = max(upto, self._cutoff(chat_id))
             rows = self._conn.execute(
                 "SELECT id, chat_id, sender, text, ts, is_bot FROM messages "
                 "WHERE chat_id=? AND id>? AND id<? ORDER BY id",
@@ -114,6 +139,8 @@ class MemoryStore:
         if not new_summary:
             return False
         with self._lock:
+            if self._cutoff(chat_id) >= overflow[-1].id:
+                return False                         # 摘要期间被清空了，作废
             self._conn.execute(
                 "INSERT INTO summaries (chat_id, summary, upto_id) VALUES (?,?,?) "
                 "ON CONFLICT(chat_id) DO UPDATE SET summary=excluded.summary, upto_id=excluded.upto_id",

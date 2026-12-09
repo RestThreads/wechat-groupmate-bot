@@ -195,7 +195,7 @@ def test_non_owner_cannot_grant():
     router, box, t, _, grants, *_ = build_dsh()
     assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
     assert not grants.is_granted("测试群@chatroom")
-    assert sent_texts(box, t) == ["只有主人可以操作 DSH"]
+    assert sent_texts(box, t) == ["只有主人可以用这个指令"]
 
 
 def test_owner_with_same_nickname_but_other_wxid_is_not_owner():
@@ -243,7 +243,7 @@ def test_non_owner_command_spam_is_throttled():
     router, box, t, *_ = build_dsh()
     for _ in range(3):
         assert router.handle(make_group_event("@小助手 授权DSH")) == R.COMMAND
-    assert sent_texts(box, t) == ["只有主人可以操作 DSH"]
+    assert sent_texts(box, t) == ["只有主人可以用这个指令"]
 
 
 def test_mention_logs_sender_wxid():
@@ -278,4 +278,32 @@ def test_owner_resets_dsh_session():
     assert grants.get_session("测试群@chatroom") == ""
     assert "新的 DSH 会话" in sent_texts(box, t)[-1]
     assert router.handle(make_group_event("@小助手 重置DSH会话")) == R.COMMAND      # 非主人
-    assert sent_texts(box, t)[-1] == "只有主人可以操作 DSH"
+    assert sent_texts(box, t)[-1] == "只有主人可以用这个指令"
+
+
+def test_owner_clears_memory_without_dsh():
+    router, box, t, llm, mem, *_ = build({"owners": ["wxid_boss"]})
+    router.handle(make_group_event("周末去爬山"))
+    assert router.handle(owner_event("@小助手 清空记忆")) == R.COMMAND
+    assert mem.recent("测试群@chatroom", 10) == []                     # 指令本身也不留
+    assert "重新开始" in sent_texts(box, t)[-1] and llm.calls == []
+    router.handle(owner_event("@小助手 我们刚才聊了啥"))
+    assert "周末去爬山" not in llm.calls[-1][1]["content"]
+
+
+def test_non_owner_cannot_clear_memory():
+    router, box, t, _, mem, *_ = build({"owners": ["wxid_boss"]})
+    router.handle(make_group_event("周末去爬山"))
+    assert router.handle(make_group_event("@小助手 清空上下文", sender_name="老板")) == R.COMMAND
+    assert [m.text for m in mem.recent("测试群@chatroom", 10)] == ["周末去爬山"]
+    assert sent_texts(box, t) == ["只有主人可以用这个指令"]
+
+
+def test_owner_is_not_throttled_and_model_knows_owner():
+    router, box, t, llm, *_ = build({"owners": ["wxid_boss"], "throttle": {"min_interval_sec": 60}})
+    for _ in range(3):
+        assert router.handle(owner_event("@小助手 在吗")) == R.REPLIED
+    assert "你的主人 老板" in llm.calls[0][1]["content"]
+    assert router.handle(make_group_event("@小助手 在吗")) == R.REPLIED   # 主人没占群友的次数
+    assert "主人" not in llm.calls[-1][0]["content"] + llm.calls[-1][1]["content"]
+    assert router.handle(make_group_event("@小助手 在吗")) == R.THROTTLED

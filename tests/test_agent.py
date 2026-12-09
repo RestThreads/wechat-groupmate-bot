@@ -176,3 +176,11 @@ def test_finish_falls_back_to_raw_result_when_model_fails():
     pending = agent.respond(make_group_event("@小助手 天气"), Config(), "天气", "p", allow_dsh=True).dsh
     assert agent.finish(pending, "原始结果", Config()) == ["原始结果"]
     assert any("整理" in l for l in logs)
+
+
+def test_build_messages_marks_owner():
+    m = build_messages("p", "", [], "老板", "换个语气", from_owner=True)
+    assert "【主人】" in m[0]["content"] and "自称主人" in m[0]["content"]
+    assert "你的主人 老板 @ 了你" in m[1]["content"]
+    plain = build_messages("p", "", [], "老板", "换个语气")
+    assert "主人" not in plain[0]["content"] + plain[1]["content"]

@@ -83,3 +83,49 @@ def test_empty_summary_does_not_advance():
     fill(s, "g1", 15)
     assert s.compress_if_needed("g1", keep=5, trigger=10, summarizer=lambda o, m: "  ") is False
     assert s.get_summary("g1") == ""
+
+
+def test_clear_hides_old_messages_and_summary_but_keeps_rows():
+    s = MemoryStore()
+    fill(s, "g1", 15)
+    s.compress_if_needed("g1", keep=5, trigger=10, summarizer=lambda o, m: "旧摘要")
+    fill(s, "g2", 2, "b")
+    s.clear("g1")
+    assert s.recent("g1", 10) == [] and s.get_summary("g1") == ""
+    assert [m.text for m in s.recent("g2", 10)] == ["b0", "b1"]          # 别的群不受影响
+    s.add("g1", "甲", "新的开始")
+    assert [m.text for m in s.recent("g1", 10)] == ["新的开始"]
+    with s._lock:
+        assert s._conn.execute("SELECT COUNT(*) FROM messages WHERE chat_id='g1'").fetchone()[0] == 16
+
+
+def test_compress_after_clear_only_sees_new_messages():
+    s = MemoryStore()
+    fill(s, "g1", 15, "old")
+    s.clear("g1")
+    fill(s, "g1", 15, "new")
+    seen = {}
+    s.compress_if_needed("g1", keep=5, trigger=10,
+                         summarizer=lambda o, m: seen.setdefault("t", [x.text for x in m]) and "摘要")
+    assert seen["t"] == [f"new{i}" for i in range(10)]
+
+
+def test_summary_finished_after_clear_is_dropped():
+    s = MemoryStore()
+    fill(s, "g1", 15)
+
+    def summarizer(old, msgs):
+        s.clear("g1")                    # 摘要还没写回，主人清空了记忆
+        return "过期摘要"
+
+    assert s.compress_if_needed("g1", keep=5, trigger=10, summarizer=summarizer) is False
+    assert s.get_summary("g1") == ""
+
+
+def test_clear_persists_across_reopen(tmp_path):
+    p = str(tmp_path / "m.db")
+    a = MemoryStore(p)
+    a.add("g1", "甲", "你好")
+    a.clear("g1")
+    a.close()
+    assert MemoryStore(p).recent("g1", 5) == []

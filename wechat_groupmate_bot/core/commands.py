@@ -7,12 +7,14 @@ GRANT = "grant"
 REVOKE = "revoke"
 STATUS = "status"
 RESET = "reset"
+CLEAR_MEMORY = "clear_memory"
 
 _PATTERNS = (
     (re.compile(r"^授权dsh$"), GRANT),
     (re.compile(r"^(取消|收回|撤销)授权dsh$"), REVOKE),
     (re.compile(r"^dsh状态$"), STATUS),
     (re.compile(r"^(重置|清空|新建)dsh会话$"), RESET),
+    (re.compile(r"^(清空|清除|重置)(记忆|上下文)$"), CLEAR_MEMORY),
 )
 
 

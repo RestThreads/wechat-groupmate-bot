@@ -8,7 +8,7 @@ from ..config import Config
 from ..wechat.mention import is_mentioned, strip_bot_mentions
 from ..wechat.transport import Event
 from .agent import BOT_LABEL, Agent
-from .commands import GRANT, RESET, REVOKE, parse_command
+from .commands import CLEAR_MEMORY, GRANT, RESET, REVOKE, parse_command
 from .dsh_worker import DshJob, DshWorker
 from .grants import GrantStore
 from .memory import MemoryStore
@@ -29,7 +29,7 @@ DSH_QUEUED = "dsh_queued"
 DSH_BUSY = "dsh_busy"
 
 BUSY_TEXT = "手上的活太多了，稍后再 @ 我吧"
-NOT_OWNER_TEXT = "只有主人可以操作 DSH"
+NOT_OWNER_TEXT = "只有主人可以用这个指令"
 
 
 class Router:
@@ -83,10 +83,13 @@ class Router:
             outcome, segments, notice = self._respond(ev, cfg)
 
         # 先记提问再记回复，顺序才对；回复生成时读的是「提问之前」的历史
-        self._memory.add(ev.chat_id, ev.sender_name, ev.text, ev.ts)
+        # 指令不进记忆：模型不需要看到，「清空记忆」也不该被自己留下
+        if outcome != COMMAND:
+            self._memory.add(ev.chat_id, ev.sender_name, ev.text, ev.ts)
         if segments:
             self._memory.add(ev.chat_id, BOT_LABEL, "\n".join(segments), time.time(), is_bot=True)
-            self._throttle.record(ev.chat_id)
+            if not cfg.is_owner(ev.sender_id):
+                self._throttle.record(ev.chat_id)
             self._outbox.put(OutItem(ev.chat_name, segments))
             self._compress(ev, cfg)
         elif notice:
@@ -98,29 +101,33 @@ class Router:
         question = strip_bot_mentions(ev.text, cfg.aliases)
         # 带上 wxid：主人要填 owners 时，@ 一下机器人就能在日志里看到自己的 wxid
         self._log(f"[{ev.chat_name}] {ev.sender_name}（{ev.sender_id or '读不到 wxid'}）@了我：{question[:40]}")
+        owner = cfg.is_owner(ev.sender_id)
         cmd = parse_command(question)
         if cmd is not None:                          # 主人指令：不经模型；主人不受节流
-            if not cfg.is_owner(ev.sender_id):
+            if not owner:
                 # 非主人的拒绝也要节流，免得有人刷「授权DSH」逼机器人高频发消息
                 if self._throttle.check(ev.chat_id, cfg.throttle) is not None:
-                    self._log(f"[{ev.chat_name}] 非主人（{ev.sender_name}/{ev.sender_id}）的 DSH 指令触发节流，已忽略")
+                    self._log(f"[{ev.chat_name}] 非主人（{ev.sender_name}/{ev.sender_id}）的主人指令触发节流，已忽略")
                     return COMMAND, [], None
                 self._throttle.record(ev.chat_id)
             return COMMAND, [], self._command(ev, cfg, cmd)
 
-        verdict = self._throttle.check(ev.chat_id, cfg.throttle)
+        # 主人不受节流，也不占群友的次数
+        verdict = None if owner else self._throttle.check(ev.chat_id, cfg.throttle)
         if verdict is not None:
             self._log(f"[{ev.chat_name}] 被 @ 但触发节流（{verdict}）")
             notice = cfg.throttle.notice if self._throttle.should_notice(ev.chat_id, cfg.throttle) else None
             return THROTTLED, [], notice
         persona = cfg.persona_for(ev.chat_name, ev.chat_id)
-        reply = self._agent.respond(ev, cfg, question, persona, allow_dsh=self._dsh_allowed(ev, cfg))
+        reply = self._agent.respond(ev, cfg, question, persona, allow_dsh=self._dsh_allowed(ev, cfg),
+                                    from_owner=owner)
         if reply.dsh is not None and self._dsh_worker is not None:
             job = DshJob(ev.chat_id, ev.chat_name, ev.sender_name, ev.sender_id, reply.dsh)
             if not self._dsh_worker.submit(job):
                 self._log(f"[{ev.chat_name}] DSH 队列已满，拒收：{reply.dsh.task[:40]}")
                 return DSH_BUSY, [], BUSY_TEXT
-            self._throttle.record(ev.chat_id)        # 一次查询只算一次；结果由 worker 发出并写记忆
+            if not owner:
+                self._throttle.record(ev.chat_id)    # 一次查询只算一次；结果由 worker 发出并写记忆
             return DSH_QUEUED, [], (cfg.dsh.ack_text or None)
         if not reply.segments:
             return LLM_FAILED, [], None
@@ -136,8 +143,12 @@ class Router:
 
     def _command(self, ev: Event, cfg: Config, cmd: str) -> str:
         if not cfg.is_owner(ev.sender_id):
-            self._log(f"[{ev.chat_name}] 非主人（{ev.sender_name}/{ev.sender_id}）尝试 DSH 指令，已拒绝")
+            self._log(f"[{ev.chat_name}] 非主人（{ev.sender_name}/{ev.sender_id}）尝试主人指令，已拒绝")
             return NOT_OWNER_TEXT
+        if cmd == CLEAR_MEMORY:
+            self._memory.clear(ev.chat_id)
+            self._log(f"[{ev.chat_name}] 主人清空了本群的上下文记忆")
+            return "好的，之前聊的我都忘了，咱们重新开始～"
         if self._grants is None:
             return "这个机器人没有启用 DSH 功能"
         off_hint = "" if cfg.dsh.enabled else "（注意：配置里 dsh.enabled 还关着，需要先打开才会生效）"
