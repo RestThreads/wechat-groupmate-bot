@@ -27,7 +27,7 @@ _TOP = {
 }
 _NESTED = {
     "groups": {"default_enabled", "overrides"},
-    "llm": {"base_url", "api_key", "model", "timeout", "retries", "api_key_set"},
+    "llm": {"api", "base_url", "api_key", "model", "timeout", "retries", "api_key_set"},
     "throttle": {"min_interval_sec", "max_per_hour", "notice", "notice_cooldown_sec"},
     "dsh": {"enabled", "command", "permission_mode", "timeout_sec", "ack_text", "max_pending", "command_found"},
 }
@@ -57,6 +57,7 @@ def editable_view(cfg: Config) -> dict[str, Any]:
             },
         },
         "llm": {
+            "api": cfg.llm.api,
             "base_url": cfg.llm.base_url,
             "model": cfg.llm.model,
             "timeout": cfg.llm.timeout,

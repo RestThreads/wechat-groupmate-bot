@@ -107,3 +107,9 @@ def test_new_keys_follow_quote_style_and_keep_section_blank_line(tmp_path):
     assert p.read_text(encoding="utf-8") == (
         'dsh:\n  enabled: false\n  ack_text: "收到"\n  max_pending: 3     # 最多排队\n'
         '  command: ""\n  permission_mode: "read-only"\n\ndata_dir: "data"\n')
+
+
+def test_llm_api_round_trips(cfg_path):
+    assert editable_view(load_config(cfg_path))["llm"]["api"] == "chat"
+    apply_patch(cfg_path, {"llm": {"api": "responses"}})
+    assert load_config(cfg_path).llm.api == "responses"

@@ -66,6 +66,18 @@ API key 和 DSH 令牌不会显示在页面上，输入框留空就表示不修�
 | `groups.default_enabled` | `false` | 没列出的群一律不响应 |
 | `throttle` | 30 秒 / 每小时 6 条 | 被拦时发一句简短提示，且提示本身限频 |
 
+**模型接口**：`llm.api` 选协议。`chat`（默认）走 `/chat/completions`，DeepSeek 等大多数服务都用这个；`responses` 走 OpenAI 的 `/responses`，适合只提供 Responses 接口的服务。例如：
+
+```yaml
+llm:
+  api: "responses"
+  base_url: "https://example.com/v1"
+  api_key: "sk-..."
+  model: "grok-4.3-fast"
+```
+
+注意：有些服务（比如部分 grok 转发）不支持自定义工具，模型拿不到 `ask_dsh`，DSH 就用不上。
+
 可以在设置页改，也可以直接改 `config.yaml`。直接改文件的话，保存后约 5 秒内热重载（模型设置也包括在内）；写错了会保留旧配置并记日志。
 
 ## 借用 DSH 的能力（可选）

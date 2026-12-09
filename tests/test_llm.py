@@ -126,3 +126,13 @@ def test_reloading_client_rebuilds_only_when_llm_config_changes():
     assert len(built) == 1                                  # 没变就不重建
     current[0] = LLMConfig(api_key="k2", model="m2")
     assert client.complete([]) == "m2:k2" and len(built) == 2
+
+
+def test_reloading_client_rebuilds_when_protocol_changes():
+    current = [LLMConfig(api_key="k", model="m")]
+    built = []
+    client = ReloadingClient(lambda: current[0], lambda c: built.append(c) or Echo(c))
+    client.complete([])
+    current[0] = LLMConfig(api="responses", api_key="k", model="m")
+    client.complete([])
+    assert [c.api for c in built] == ["chat", "responses"]

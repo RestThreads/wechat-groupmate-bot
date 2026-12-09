@@ -16,6 +16,7 @@ DEFAULT_PERSONA = (
 
 
 _PERMISSION_MODES = ("read-only", "workspace-write", "danger-full-access")
+_LLM_APIS = ("chat", "responses")
 
 
 class ConfigError(ValueError):
@@ -54,6 +55,7 @@ def _section(d: dict[str, Any], key: str) -> dict[str, Any]:
 
 @dataclass
 class LLMConfig:
+    api: str = "chat"                    # chat = /chat/completions；responses = /responses
     base_url: str = "https://api.deepseek.com"
     api_key: str = ""
     model: str = "deepseek-chat"
@@ -152,7 +154,11 @@ class Config:
             raise ConfigError("groups.overrides 应该是映射")
 
         base = LLMConfig()
+        api = str(llm_d.get("api") or base.api).strip().lower()
+        if api not in _LLM_APIS:
+            raise ConfigError(f"llm.api 只能是 {' / '.join(_LLM_APIS)}")
         llm = LLMConfig(
+            api=api,
             base_url=str(llm_d.get("base_url") or base.base_url),
             api_key=str(llm_d.get("api_key") or ""),
             model=str(llm_d.get("model") or base.model),
