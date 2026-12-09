@@ -17,6 +17,7 @@ DEFAULT_PERSONA = (
 
 _PERMISSION_MODES = ("read-only", "workspace-write", "danger-full-access")
 _LLM_APIS = ("chat", "responses")
+_TOOL_MODES = ("native", "text")
 
 
 class ConfigError(ValueError):
@@ -56,6 +57,7 @@ def _section(d: dict[str, Any], key: str) -> dict[str, Any]:
 @dataclass
 class LLMConfig:
     api: str = "chat"                    # chat = /chat/completions；responses = /responses
+    tool_mode: str = "native"            # 调 DSH 的方式：native = 函数调用；text = 文字暗号
     base_url: str = "https://api.deepseek.com"
     api_key: str = ""
     model: str = "deepseek-chat"
@@ -157,8 +159,12 @@ class Config:
         api = str(llm_d.get("api") or base.api).strip().lower()
         if api not in _LLM_APIS:
             raise ConfigError(f"llm.api 只能是 {' / '.join(_LLM_APIS)}")
+        tool_mode = str(llm_d.get("tool_mode") or base.tool_mode).strip().lower()
+        if tool_mode not in _TOOL_MODES:
+            raise ConfigError(f"llm.tool_mode 只能是 {' / '.join(_TOOL_MODES)}")
         llm = LLMConfig(
             api=api,
+            tool_mode=tool_mode,
             base_url=str(llm_d.get("base_url") or base.base_url),
             api_key=str(llm_d.get("api_key") or ""),
             model=str(llm_d.get("model") or base.model),

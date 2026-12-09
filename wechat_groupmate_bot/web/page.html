@@ -100,6 +100,10 @@
       <div><select id="llm_api"><option value="chat">chat（/chat/completions，DeepSeek 等）</option>
         <option value="responses">responses（/responses）</option></select>
         <div class="hint">服务商只给了 Responses 接口时选 responses；不确定就用 chat</div></div>
+      <label for="llm_tool_mode">调用 DSH 的方式</label>
+      <div><select id="llm_tool_mode"><option value="native">函数调用（推荐）</option>
+        <option value="text">文字暗号</option></select>
+        <div class="hint">模型服务不支持函数调用（比如部分 grok 转发）时选「文字暗号」</div></div>
       <label for="llm_base_url">接口地址</label><input type="text" id="llm_base_url">
       <label for="llm_model">模型名</label><input type="text" id="llm_model">
       <label for="llm_api_key">API key</label>
@@ -228,6 +232,7 @@ function fill(c) {
   $("blocklist").value = c.blocklist.join("，");
   $("persona").value = c.persona;
   $("llm_api").value = c.llm.api || "chat";
+  $("llm_tool_mode").value = c.llm.tool_mode || "native";
   $("llm_base_url").value = c.llm.base_url;
   $("llm_model").value = c.llm.model;
   $("llm_api_key").value = "";
@@ -306,7 +311,7 @@ function collect() {
     max_segments: num("max_segments"),
     segment_delay_sec: num("segment_delay_sec"),
     groups: { default_enabled: $("g_default").checked, overrides },
-    llm: { api: $("llm_api").value, base_url: $("llm_base_url").value.trim(), model: $("llm_model").value.trim(),
+    llm: { api: $("llm_api").value, tool_mode: $("llm_tool_mode").value, base_url: $("llm_base_url").value.trim(), model: $("llm_model").value.trim(),
            timeout: num("llm_timeout"), retries: num("llm_retries"), api_key: $("llm_api_key").value.trim() },
     throttle: { min_interval_sec: num("t_interval"), max_per_hour: num("t_hour"),
                 notice: $("t_notice").value, notice_cooldown_sec: num("t_cooldown") },

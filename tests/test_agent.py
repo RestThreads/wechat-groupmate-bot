@@ -184,3 +184,107 @@ def test_build_messages_marks_owner():
     assert "你的主人 老板 @ 了你" in m[1]["content"]
     plain = build_messages("p", "", [], "老板", "换个语气")
     assert "主人" not in plain[0]["content"] + plain[1]["content"]
+
+
+class ScriptLLM:
+    """complete() 依次返回 script；只支持纯文本，没有 chat()（模拟不支持函数调用的服务）。"""
+
+    def __init__(self, *script):
+        self.script, self.calls = list(script), []
+
+    def complete(self, messages):
+        self.calls.append([dict(m) for m in messages])
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+
+TEXT_CFG = Config.from_dict({"llm": {"tool_mode": "text"}})
+
+
+@pytest.mark.parametrize("raw,task", [
+    ("[[DSH]] 打开 aramkit.cn 查对局", "打开 aramkit.cn 查对局"),
+    ("福州今天天气怎么样？\n[[DSH]] 去天气网站查福州今天天气", "去天气网站查福州今天天气"),
+    ("[[ dsh ]]查股价", "查股价"),
+    ("[[DSH]] 任务：去 aramkit.cn 查", "去 aramkit.cn 查"),
+    ("好的～【[DSH]] 去 aramkit.cn 查", "去 aramkit.cn 查"),
+    ("【DSH】截个屏", "截个屏"),
+])
+def test_parse_dsh_mark(raw, task):
+    from wechat_groupmate_bot.core.agent import parse_dsh_mark
+
+    assert parse_dsh_mark(raw) == task
+
+
+def test_text_mode_returns_pending_and_finish_uses_complete():
+    llm = ScriptLLM("好嘞\n[[DSH]] 去 aramkit.cn 查对局", "我：你那局打得不错")
+    agent, _, _ = make_agent(llm)
+    r = agent.respond(make_group_event("@小助手 查对局"), TEXT_CFG, "查对局", "p", allow_dsh=True)
+    assert r.segments == [] and r.dsh.task == "去 aramkit.cn 查对局" and r.dsh.text_mode
+    assert "[[DSH]]" in llm.calls[0][0]["content"] and "不能联网" not in llm.calls[0][0]["content"]
+    assert llm.calls[0][1]["content"].endswith("不要加“我：”之类的前缀。") and "先判断" in llm.calls[0][1]["content"]
+    assert agent.finish(r.dsh, "胜 12/3/8", TEXT_CFG) == ["你那局打得不错"]
+    last = llm.calls[1]
+    assert last[-2] == {"role": "assistant", "content": "[[DSH]] 去 aramkit.cn 查对局"}
+    assert last[-1]["role"] == "user" and "胜 12/3/8" in last[-1]["content"]
+
+
+def test_text_mode_plain_chat_and_stray_mark():
+    agent, _, logs = make_agent(ScriptLLM("在的", "[[DSH]]   "))
+    ev = make_group_event("@小助手 在吗")
+    assert agent.respond(ev, TEXT_CFG, "在吗", "p", allow_dsh=True).segments == ["在的"]
+    r = agent.respond(ev, TEXT_CFG, "在吗", "p", allow_dsh=True)
+    assert r.dsh is None and r.segments == [] and any("没写任务" in l for l in logs)
+
+
+def test_text_mode_finish_falls_back_and_strips_mark():
+    agent, _, _ = make_agent(ScriptLLM("[[DSH]] t", LLMError("x"), "[[DSH]] t", "结果是晴[[DSH]]"))
+    ev = make_group_event("@小助手 q")
+    p = agent.respond(ev, TEXT_CFG, "q", "p", allow_dsh=True).dsh
+    assert agent.finish(p, "原文结果", TEXT_CFG) == ["原文结果"]
+    p = agent.respond(ev, TEXT_CFG, "q", "p", allow_dsh=True).dsh
+    assert agent.finish(p, "晴", TEXT_CFG) == ["结果是晴"]
+
+
+def test_tool_mode_validated():
+    from wechat_groupmate_bot.config import ConfigError
+
+    assert Config.from_dict({}).llm.tool_mode == "native"
+    with pytest.raises(ConfigError):
+        Config.from_dict({"llm": {"tool_mode": "magic"}})
+
+
+def test_text_mode_retries_once_on_empty():
+    llm = ScriptLLM("  ", "[[DSH]] 查天气")
+    agent, _, logs = make_agent(llm)
+    r = agent.respond(make_group_event("@小助手 天气"), TEXT_CFG, "天气", "p", allow_dsh=True)
+    assert r.dsh.task == "查天气" and len(llm.calls) == 2 and any("空内容" in l for l in logs)
+    agent2, _, _ = make_agent(ScriptLLM("", ""))
+    assert agent2.respond(make_group_event("@小助手 天气"), TEXT_CFG, "天气", "p", allow_dsh=True).segments == []
+
+
+@pytest.mark.parametrize("q,task", [
+    ("DSH 查福州天气", "查福州天气"), ("让dsh打开 aramkit.cn", "打开 aramkit.cn"),
+    ("dsh：截个屏", "截个屏"), ("DSH状态", None), ("dsh", None), ("dshabc", None), ("问问 DSH 吧", None),
+])
+def test_explicit_dsh_task(q, task):
+    from wechat_groupmate_bot.core.agent import explicit_dsh_task
+
+    assert explicit_dsh_task(q) == task
+
+
+@pytest.mark.parametrize("cfg", [Config(), TEXT_CFG])
+def test_explicit_dsh_skips_model_in_both_modes(cfg):
+    llm = ScriptLLM("天气晴，挺好")
+    agent, _, _ = make_agent(llm)
+    r = agent.respond(make_group_event("@小助手 DSH 查福州天气"), cfg, "DSH 查福州天气", "p", allow_dsh=True)
+    assert r.dsh.task == "查福州天气" and r.dsh.text_mode and llm.calls == []
+    assert agent.finish(r.dsh, "福州 晴 23℃", cfg) == ["天气晴，挺好"]       # 整理走 complete，两种协议都行
+
+
+def test_explicit_dsh_ignored_when_not_allowed():
+    llm = ScriptLLM("查不了")
+    agent, _, _ = make_agent(llm)
+    r = agent.respond(make_group_event("@小助手 DSH 查天气"), TEXT_CFG, "DSH 查天气", "p", allow_dsh=False)
+    assert r.dsh is None and r.segments == ["查不了"]

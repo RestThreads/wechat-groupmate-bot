@@ -18,6 +18,7 @@ persona: "你是微信群里的一个群友，名字叫小助手。说话自然�
 
 llm:
   api: "chat"             # chat = /chat/completions（DeepSeek 等）；responses = /responses
+  tool_mode: "native"     # 调 DSH 的方式：native = 函数调用；text = 文字暗号（服务不支持函数调用时用）
   base_url: "https://api.deepseek.com"
   api_key: ""            # 留空则读环境变量 DEEPSEEK_API_KEY
   model: "deepseek-chat"
